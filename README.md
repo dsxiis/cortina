@@ -30,7 +30,6 @@ The script builds the app on your Mac and copies it to `/Applications`.
 ## Limits
 
 - Tested on macOS 27.2.1 with a notched MacBook Pro and a 1920 pt external display. Please open an issue with your display sizes if icons stay visible or macOS shows its own `«` button.
-- The spacers leave a small gap next to the arrow while icons are shown.
 - System indicators that appear left of the arrow, such as the screen recording one, hide too.
 - A macOS update can change how the menu bar lays out icons and break this.
 

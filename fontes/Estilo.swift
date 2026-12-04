@@ -25,6 +25,15 @@ enum Estilo: String, CaseIterable {
         }
     }
 
+    // Só o desenho: o macOS já soma o respiro padrão dos dois lados.
+    var largura: CGFloat {
+        switch self {
+        case .setinha, .bolinha: return 8
+        case .seta, .linha: return 14
+        case .pontos: return 16
+        }
+    }
+
     // Ocupa o lugar da setinha sem desenhar nada.
     static let vazia = desenho { _ in }
 
@@ -37,7 +46,7 @@ enum Estilo: String, CaseIterable {
 
     // O símbolo "circle" do sistema sai cortado em cima e embaixo na barra.
     private static func circulo(cheio: Bool) -> NSImage {
-        desenho { r in
+        desenho(largura: 8) { r in
             let c = NSBezierPath(ovalIn: NSRect(x: r.midX - 4, y: r.midY - 4, width: 8, height: 8).insetBy(dx: cheio ? 0 : 0.75, dy: cheio ? 0 : 0.75))
             c.lineWidth = 1.5
             cheio ? c.fill() : c.stroke()
@@ -45,13 +54,13 @@ enum Estilo: String, CaseIterable {
     }
 
     private static func barra(comprimento: CGFloat) -> NSImage {
-        desenho { r in
+        desenho(largura: 14) { r in
             NSBezierPath(roundedRect: NSRect(x: r.midX - comprimento / 2, y: r.midY - 1, width: comprimento, height: 2), xRadius: 1, yRadius: 1).fill()
         }
     }
 
-    private static func desenho(_ f: @escaping (NSRect) -> Void) -> NSImage {
-        let i = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { r in
+    private static func desenho(largura: CGFloat = 8, _ f: @escaping (NSRect) -> Void) -> NSImage {
+        let i = NSImage(size: NSSize(width: largura, height: 16), flipped: false) { r in
             NSColor.black.set()
             f(r)
             return true

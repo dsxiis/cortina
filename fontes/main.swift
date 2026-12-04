@@ -65,6 +65,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func desenhar() {
         sumida = deveSumir
+        if barra.seta.length != estilo.largura { barra.seta.length = estilo.largura }
         barra.seta.button?.image = sumida ? Estilo.vazia : estilo.imagem(escondido: barra.escondido)
         barra.seta.button?.setAccessibilityLabel(barra.escondido ? texto("Mostrar ícones", "Show icons") : texto("Esconder ícones", "Hide icons"))
     }

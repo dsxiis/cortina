@@ -15,6 +15,7 @@ final class Barra {
     let seta: NSStatusItem
     private var espacadores: [NSStatusItem] = []
     private var ajustando = false
+    private var lugares: [Int: Double] = [:]
     // Última posição em que um espaçador ficou colado: quase sempre serve de novo.
     private var ultimaBoa = Barra.posicaoInicial + 1
 
@@ -22,7 +23,6 @@ final class Barra {
         Barra.definirPosicao(Barra.posicaoInicial, nome: "setinha")
         seta = NSStatusBar.system.statusItem(withLength: 26)
         seta.autosaveName = "setinha"
-        completarEspacadores()
     }
 
     // MARK: Abrir e fechar
@@ -30,9 +30,8 @@ final class Barra {
     func esconder() {
         guard !escondido, !ajustando else { return }
         if completarEspacadores() {
-            // O macOS leva um instante para colocar os novos; antes disso não há o que alinhar.
             ajustando = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            esperarLugar { [weak self] in
                 self?.ajustando = false
                 self?.esconder()
             }
@@ -62,7 +61,13 @@ final class Barra {
     func mostrar() {
         guard escondido else { return }
         escondido = false
-        aplicarLargura()
+        // Mesmo com largura 0, cada um ocupa 16 pt, então só ficam na barra com ela fechada.
+        // Ao tirar um item, o macOS apaga a posição dele: guarda antes, para devolver ao mesmo lugar.
+        for (i, e) in espacadores.enumerated() {
+            lugares[i] = UserDefaults.standard.object(forKey: Barra.chave(Barra.nomeEspacador(i))) as? Double
+            NSStatusBar.system.removeStatusItem(e)
+        }
+        espacadores = []
         aoMudar?()
     }
 
@@ -103,7 +108,7 @@ final class Barra {
     private func completarEspacadores() -> Bool {
         guard espacadores.count < quantos else { return false }
         for i in espacadores.count..<quantos {
-            espacadores.append(Barra.novoEspacador(i, posicao: Barra.posicaoInicial + Double(i + 1)))
+            espacadores.append(Barra.novoEspacador(i, posicao: lugares[i] ?? Barra.posicaoInicial + Double(i + 1)))
         }
         return true
     }
@@ -131,15 +136,29 @@ final class Barra {
         NSStatusBar.system.removeStatusItem(espacadores[i])
         Barra.esquecer(i)
         espacadores[i] = Barra.novoEspacador(i, posicao: posicao)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        esperarLugar { [weak self] in
             guard let self else { return }
             let d = self.desvio(i)
-            if d == 0 { self.ultimaBoa = posicao }
+            if d == 0, self.temLugar(self.espacadores[i]) { self.ultimaBoa = posicao }
             if d == 0 || tentativas == 0 { return fim() }
             let (de, ate) = d > 0 ? (de, posicao) : (posicao, ate)
             // Sem vaga, para à esquerda da setinha: à direita, ele a empurraria para fora da barra.
             self.procurar(i, em: tentativas == 1 ? ate : (de + ate) / 2, de: de, ate: ate, tentativas: tentativas - 1, fim)
         }
+    }
+
+    // O macOS leva um instante para colocar um item novo, mais ainda com o Mac ocupado.
+    // Medir antes disso daria o encaixe por certo.
+    private func esperarLugar(_ restam: Int = 10, _ fim: @escaping () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self else { return }
+            if restam == 0 || self.espacadores.allSatisfy(self.temLugar) { fim() } else { self.esperarLugar(restam - 1, fim) }
+        }
+    }
+
+    private func temLugar(_ item: NSStatusItem) -> Bool {
+        guard let j = item.button?.window, j.frame.origin != .zero else { return false }
+        return j.screen == seta.button?.window?.screen
     }
 
     // 0: colado na setinha (direto ou atrás de outro espaçador, a ordem entre eles não importa).
@@ -183,8 +202,10 @@ final class Barra {
         d.set(d.integer(forKey: "geracao\(i)") + 1, forKey: "geracao\(i)")
     }
 
+    private static func chave(_ nome: String) -> String { "NSStatusItem Preferred Position \(nome)" }
+
     private static func definirPosicao(_ posicao: Double, nome: String) {
-        let chave = "NSStatusItem Preferred Position \(nome)"
+        let chave = chave(nome)
         if UserDefaults.standard.object(forKey: chave) == nil { UserDefaults.standard.set(posicao, forKey: chave) }
     }
 }
