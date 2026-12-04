@@ -13,6 +13,16 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var passagem: Timer?
     private var abriuPassando = Date.distantPast
     private var sumida = false
+    private lazy var tampa: NSPanel = {
+        let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.level = .popUpMenu
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.ignoresMouseEvents = false
+        p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        return p
+    }()
     private lazy var guarda = AutoCollapsePopupGuard(menuBarItemOwners: {
         Set(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .accessory }.compactMap(\.bundleIdentifier))
     }, log: { _ in })
@@ -27,6 +37,10 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         botao.sendAction(on: [.leftMouseUp, .rightMouseUp])
         desenhar()
         NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.mouseAndou() }
+        // O clique pode ter trocado a tela ativa, e o vão muda com ela.
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.tampar() }
+        }
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.barra.telasMudaram() }
         }
@@ -57,6 +71,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func mudou() {
         desenhar()
+        tampar()
         relogio?.invalidate()
         guard !barra.escondido else { return }
         guarda.reset()
@@ -93,8 +108,19 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return x >= telaDaSeta.frame.maxX - j.frame.maxX && x <= telaDaSeta.frame.maxX - j.frame.minX
     }
 
+    // O macOS acende o espaçador inteiro quando se clica nele. Com o mouse em cima do vão,
+    // uma janela transparente recebe o clique no lugar dele.
+    private func tampar() {
+        let x = NSEvent.mouseLocation.x
+        guard let tela = telaDaBarra(), let v = barra.vao, x >= v.minX, x < v.maxX else { return tampa.orderOut(nil) }
+        let altura = max(v.height, tela.frame.maxY - tela.visibleFrame.maxY)
+        tampa.setFrame(NSRect(x: v.minX, y: tela.frame.maxY - altura, width: v.width, height: altura), display: false)
+        tampa.orderFrontRegardless()
+    }
+
     private func mouseAndou() {
         if deveSumir != sumida { desenhar() }
+        tampar()
         guard barra.escondido, prefs.bool(forKey: "passarMouse"), emCimaDaSeta() else { passagem?.invalidate(); passagem = nil; return }
         guard passagem == nil else { return }
         passagem = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in

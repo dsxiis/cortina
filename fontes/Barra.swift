@@ -66,6 +66,12 @@ final class Barra {
         aoMudar?()
     }
 
+    // O vão que o espaçador abre na barra. Na tela em que ele não coube, não há vão.
+    var vao: CGRect? {
+        guard escondido, let s = seta.button?.window?.frame else { return nil }
+        return espacadores.compactMap { $0.button?.window?.frame }.first { abs($0.maxX - s.minX) <= 4 }
+    }
+
     // Um monitor entrou ou saiu.
     func telasMudaram() {
         if escondido, espacadores.count < quantos {
