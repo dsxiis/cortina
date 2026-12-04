@@ -1,0 +1,166 @@
+import AppKit
+
+// Esconde ícones empurrando-os para fora da barra com espaçadores à esquerda da setinha.
+// Não usa o "modo prova" do macOS 27 (o que o Hidden Bar usa), que trava o relógio e as notificações.
+final class Barra {
+    // Medido no macOS 27.2.1: um item que chega à metade da tela é descartado, e perto dela
+    // o sistema mostra o botão «. Com esta folga, e ao menos dois espaçadores, o « não aparece.
+    private static let folga: CGFloat = 60
+    // Posição inicial da setinha: à esquerda dos ícones do sistema.
+    private static let posicaoInicial = 165.0
+
+    private(set) var escondido = false
+    var aoMudar: (() -> Void)?
+
+    let seta: NSStatusItem
+    private var espacadores: [NSStatusItem] = []
+    private var ajustando = false
+
+    init() {
+        Barra.definirPosicao(Barra.posicaoInicial, nome: "seta")
+        seta = NSStatusBar.system.statusItem(withLength: 26)
+        seta.autosaveName = "seta"
+        completarEspacadores()
+    }
+
+    // MARK: Abrir e fechar
+
+    func esconder() {
+        guard !escondido, !ajustando else { return }
+        if completarEspacadores() {
+            // O macOS leva um instante para colocar os novos; antes disso não há o que alinhar.
+            ajustando = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                self?.ajustando = false
+                self?.esconder()
+            }
+            return
+        }
+        alinhar { [weak self] in
+            guard let self else { return }
+            self.escondido = true
+            self.aplicarLargura()
+            self.aoMudar?()
+        }
+    }
+
+    func mostrar() {
+        guard escondido else { return }
+        escondido = false
+        aplicarLargura()
+        aoMudar?()
+    }
+
+    // Um monitor entrou ou saiu.
+    func telasMudaram() {
+        if escondido, espacadores.count < quantos {
+            mostrar()
+            esconder()
+        } else {
+            aplicarLargura()
+        }
+    }
+
+    private func aplicarLargura() {
+        let largura = escondido ? Barra.larguraFechada : 0
+        for e in espacadores where e.length != largura { e.length = largura }
+    }
+
+    private static var larguraFechada: CGFloat {
+        let menor = NSScreen.screens.map(\.frame.width).min() ?? 1728
+        return max(300, (menor / 2).rounded(.down) - folga)
+    }
+
+    // A tela mais estreita limita a largura de cada um; a mais larga decide quantos são
+    // precisos. Os ícones e menus sempre ocupam pelo menos 300 pt.
+    private var quantos: Int {
+        let maior = NSScreen.screens.map(\.frame.width).max() ?? 1728
+        return max(2, Int(((maior - 300) / Barra.larguraFechada).rounded(.up)))
+    }
+
+    @discardableResult
+    private func completarEspacadores() -> Bool {
+        guard espacadores.count < quantos else { return false }
+        for i in espacadores.count..<quantos {
+            espacadores.append(Barra.novoEspacador(i, posicao: Barra.posicaoInicial + Double(i + 1)))
+        }
+        return true
+    }
+
+    // MARK: Espaçadores colados na setinha
+
+    // Se a setinha foi arrastada, ou um ícone caiu entre ela e um espaçador, recria o
+    // espaçador no lugar certo. O app só escolhe a posição de um item novo, então procura
+    // por tentativa até ficar colado.
+    private func alinhar(_ fim: @escaping () -> Void) {
+        ajustando = true
+        consertar(restam: espacadores.count) { [weak self] in
+            self?.ajustando = false
+            fim()
+        }
+    }
+
+    private func consertar(restam: Int, _ fim: @escaping () -> Void) {
+        guard restam > 0, let i = espacadores.indices.first(where: { desvio($0) != 0 }) else { return fim() }
+        procurar(i, de: 0, ate: 1600, tentativas: 11) { [weak self] in self?.consertar(restam: restam - 1, fim) }
+    }
+
+    private func procurar(_ i: Int, de: Double, ate: Double, tentativas: Int, _ fim: @escaping () -> Void) {
+        let meio = (de + ate) / 2
+        NSStatusBar.system.removeStatusItem(espacadores[i])
+        Barra.esquecer(i)
+        espacadores[i] = Barra.novoEspacador(i, posicao: meio)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+            guard let self, tentativas > 1 else { return fim() }
+            let d = self.desvio(i)
+            if d == 0 { return fim() }
+            self.procurar(i, de: d > 0 ? de : meio, ate: d > 0 ? meio : ate, tentativas: tentativas - 1, fim)
+        }
+    }
+
+    // 0: colado na setinha (direto ou atrás de outro espaçador, a ordem entre eles não importa).
+    // 1: longe demais, à esquerda. -1: à direita da setinha.
+    // Sem posição definida pelo macOS conta como certo: não há o que medir.
+    private func desvio(_ i: Int) -> Int {
+        func quadro(_ item: NSStatusItem) -> CGRect? {
+            guard let j = item.button?.window, j.frame.origin != .zero, j.screen == seta.button?.window?.screen else { return nil }
+            return j.frame
+        }
+        guard let s = quadro(seta), let alvo = quadro(espacadores[i]) else { return 0 }
+        if alvo.maxX > s.minX + 4 { return -1 }
+        var borda = s.minX
+        for q in espacadores.compactMap(quadro).filter({ $0.maxX <= s.minX + 4 }).sorted(by: { $0.maxX > $1.maxX }) {
+            if borda - q.maxX > 4 { return 1 }
+            if q == alvo { return 0 }
+            borda = q.minX
+        }
+        return 1
+    }
+
+    // MARK: Itens
+
+    private static func novoEspacador(_ i: Int, posicao: Double) -> NSStatusItem {
+        let nome = nomeEspacador(i)
+        definirPosicao(posicao, nome: nome)
+        let item = NSStatusBar.system.statusItem(withLength: 0)
+        item.autosaveName = nome
+        item.button?.isEnabled = false
+        return item
+    }
+
+    // A posição pedida só vale na primeira vez que o macOS vê um nome, então cada recriação usa um nome novo.
+    private static func nomeEspacador(_ i: Int) -> String {
+        "espaco\(i)-\(UserDefaults.standard.integer(forKey: "geracao\(i)"))"
+    }
+
+    private static func esquecer(_ i: Int) {
+        let d = UserDefaults.standard
+        for chave in d.dictionaryRepresentation().keys where chave.hasSuffix(nomeEspacador(i)) { d.removeObject(forKey: chave) }
+        d.set(d.integer(forKey: "geracao\(i)") + 1, forKey: "geracao\(i)")
+    }
+
+    private static func definirPosicao(_ posicao: Double, nome: String) {
+        let chave = "NSStatusItem Preferred Position \(nome)"
+        if UserDefaults.standard.object(forKey: chave) == nil { UserDefaults.standard.set(posicao, forKey: chave) }
+    }
+}
