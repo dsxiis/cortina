@@ -7,7 +7,7 @@ final class Barra {
     // o sistema mostra o botão «. Com esta folga, e ao menos dois espaçadores, o « não aparece.
     private static let folga: CGFloat = 60
     // Posição inicial da setinha: à esquerda dos ícones do sistema.
-    private static let posicaoInicial = 165.0
+    private static let posicaoInicial = 167.0
 
     private(set) var escondido = false
     var aoMudar: (() -> Void)?
@@ -15,11 +15,13 @@ final class Barra {
     let seta: NSStatusItem
     private var espacadores: [NSStatusItem] = []
     private var ajustando = false
+    // Última posição em que um espaçador ficou colado: quase sempre serve de novo.
+    private var ultimaBoa = Barra.posicaoInicial + 1
 
     init() {
-        Barra.definirPosicao(Barra.posicaoInicial, nome: "seta")
+        Barra.definirPosicao(Barra.posicaoInicial, nome: "setinha")
         seta = NSStatusBar.system.statusItem(withLength: 26)
-        seta.autosaveName = "seta"
+        seta.autosaveName = "setinha"
         completarEspacadores()
     }
 
@@ -38,10 +40,23 @@ final class Barra {
         }
         alinhar { [weak self] in
             guard let self else { return }
+            let antes = self.distanciaDaBorda
             self.escondido = true
             self.aplicarLargura()
             self.aoMudar?()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.conferirSeta(antes) }
         }
+    }
+
+    // Se a setinha foi empurrada junto com os ícones, não sobra onde clicar: abre de novo.
+    private func conferirSeta(_ antes: CGFloat?) {
+        guard escondido, let antes, let agora = distanciaDaBorda, agora - antes > Barra.larguraFechada / 2 else { return }
+        mostrar()
+    }
+
+    private var distanciaDaBorda: CGFloat? {
+        guard let j = seta.button?.window, let t = j.screen else { return nil }
+        return t.frame.maxX - j.frame.maxX
     }
 
     func mostrar() {
@@ -102,19 +117,22 @@ final class Barra {
 
     private func consertar(restam: Int, _ fim: @escaping () -> Void) {
         guard restam > 0, let i = espacadores.indices.first(where: { desvio($0) != 0 }) else { return fim() }
-        procurar(i, de: 0, ate: 1600, tentativas: 11) { [weak self] in self?.consertar(restam: restam - 1, fim) }
+        procurar(i, em: ultimaBoa, de: 0, ate: 1600, tentativas: 18) { [weak self] in self?.consertar(restam: restam - 1, fim) }
     }
 
-    private func procurar(_ i: Int, de: Double, ate: Double, tentativas: Int, _ fim: @escaping () -> Void) {
-        let meio = (de + ate) / 2
+    // Um ícone pode deixar menos de um ponto de vaga ao lado da setinha, daí tantas tentativas.
+    private func procurar(_ i: Int, em posicao: Double, de: Double, ate: Double, tentativas: Int, _ fim: @escaping () -> Void) {
         NSStatusBar.system.removeStatusItem(espacadores[i])
         Barra.esquecer(i)
-        espacadores[i] = Barra.novoEspacador(i, posicao: meio)
+        espacadores[i] = Barra.novoEspacador(i, posicao: posicao)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            guard let self, tentativas > 1 else { return fim() }
+            guard let self else { return }
             let d = self.desvio(i)
-            if d == 0 { return fim() }
-            self.procurar(i, de: d > 0 ? de : meio, ate: d > 0 ? meio : ate, tentativas: tentativas - 1, fim)
+            if d == 0 { self.ultimaBoa = posicao }
+            if d == 0 || tentativas == 0 { return fim() }
+            let (de, ate) = d > 0 ? (de, posicao) : (posicao, ate)
+            // Sem vaga, para à esquerda da setinha: à direita, ele a empurraria para fora da barra.
+            self.procurar(i, em: tentativas == 1 ? ate : (de + ate) / 2, de: de, ate: ate, tentativas: tentativas - 1, fim)
         }
     }
 
