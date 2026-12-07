@@ -15,6 +15,9 @@ struct ItemBarra {
     var imagem: NSImage?
     // Distância do centro do ícone à setinha: a mesma em qualquer tela, porque a barra se repete.
     var antesDaSeta: CGFloat = 0
+    // O elemento de acessibilidade guardado com o ícone à mostra. Continua valendo depois que ele some
+    // da barra, e apertá-lo abre o menu sem o ícone voltar para a barra.
+    var elemento: AXUIElement?
 
     var icone: NSImage {
         NSRunningApplication(processIdentifier: pid)?.icon ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil)!
@@ -62,7 +65,7 @@ enum Itens {
             let i = ordem[pid, default: 0]
             ordem[pid] = i + 1
             let nome = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
-            return (el, ItemBarra(pid: pid, nome: nome, descricao: valor(el, kAXDescriptionAttribute) as? String ?? "", ordem: i, quadro: q))
+            return (el, ItemBarra(pid: pid, nome: nome, descricao: valor(el, kAXDescriptionAttribute) as? String ?? "", ordem: i, quadro: q, elemento: el))
         }
     }
 
@@ -79,6 +82,12 @@ enum Itens {
     // Uma foto só da faixa toda e um recorte por ícone, sem o fundo da barra.
     // `barra`: a faixa da barra de menu naquela tela; o quadro de alguns ícones passa dela.
     // Devolve também se a barra estava escura, para a faixa combinar com ela.
+    // A tela num retângulo, em pontos com a origem no topo, como a acessibilidade usa.
+    static func foto(de r: CGRect) async -> CGImage? {
+        guard podeFotografar else { return nil }
+        return try? await SCScreenshotManager.captureImage(in: r)
+    }
+
     static func fotografar(_ itens: [ItemBarra], barra: CGRect) async -> ([ItemBarra], Bool?) {
         guard let primeiro = itens.first, podeFotografar else { return (itens, nil) }
         // Folga dos lados: a pílula de alguns ícones do sistema passa do quadro que o macOS informa.

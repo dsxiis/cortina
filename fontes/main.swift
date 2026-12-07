@@ -29,6 +29,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return p
     }()
     private let faixa = Faixa()
+    private let veu = Veu()
     // Os ícones escondidos, com a foto da última vez em que estiveram na barra.
     private var itens: [ItemBarra] = []
     private var barraEscura = true
@@ -40,6 +41,12 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }, log: { _ in })
 
     func applicationDidFinishLaunching(_ n: Notification) {
+        // Duas Cortinas ao mesmo tempo dão duas bolinhas, duas faixas e dois véus brigando pela barra.
+        let id = Bundle.main.bundleIdentifier ?? "local.cortina"
+        if NSRunningApplication.runningApplications(withBundleIdentifier: id).contains(where: { $0 != .current }) {
+            registrar("já tem outra Cortina aberta")
+            return NSApp.terminate(nil)
+        }
         prefs.register(defaults: ["segundos": 10, "passarMouse": true, "faixa": true])
         barra = Barra()
         barra.aoMudar = { [weak self] in self?.mudou() }
@@ -63,7 +70,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] e in
             if e.keyCode == 53, self?.faixa.aberta == true { registrar("esc"); self?.fecharFaixa() }
         }
-        faixa.aoEscolher = { [weak self] in self?.revelar($0) }
+        faixa.aoEscolher = { [weak self] in self?.escolheu($0) }
         // As duas permissões da faixa. Sem elas a Cortina abre na própria barra, como antes.
         if faixaLigada, !Itens.podeLer { Itens.pedirLeitura() }
         if faixaLigada, !Itens.podeFotografar { Itens.pedirFoto() }
@@ -83,7 +90,9 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let acabouDeAbrir = Date().timeIntervalSince(abriuPassando) < 0.7
         registrar("clicou: evento \(String(describing: e?.type)) faixa \(usaFaixa) escondido \(barra.escondido) aberta \(faixa.aberta)")
         // Com ⌥, abre na própria barra, como antes da faixa.
-        if usaFaixa, barra.escondido, e?.modifierFlags.contains(.option) != true {
+        // Sem nenhuma foto ainda (a Acessibilidade chegou depois de abrir), abre na barra uma vez:
+        // ao fechar, ela fotografa os ícones.
+        if usaFaixa, barra.escondido, e?.modifierFlags.contains(.option) != true, !itens.isEmpty || faixa.aberta {
             if !faixa.aberta { abrirFaixa() } else if !acabouDeAbrir { fecharFaixa() }
             return
         }
@@ -96,9 +105,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func abrirFaixa() {
         guard let j = barra.seta.button?.window, let tela = j.screen else { return }
-        let aviso = !Itens.podeFotografar && itens.isEmpty
-            ? texto("Libere a Gravação de Tela para a Cortina (botão direito na bolinha).", "Allow Screen Recording for Cortina (right-click the dot).") : nil
-        faixa.abrir(itens, sob: j.frame, tela: tela, alturaDaBarra: alturaDaBarra(tela), escuro: barraEscura, aviso: aviso)
+        faixa.abrir(itens, sob: j.frame, tela: tela, alturaDaBarra: alturaDaBarra(tela), escuro: barraEscura, aviso: nil)
         desenhar()
         armar(TimeInterval(prefs.integer(forKey: "segundos")))
     }
@@ -122,7 +129,8 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Esconde a barra, mas antes fotografa os ícones que vão sumir, enquanto ainda estão nela.
     private func esconderBarra() {
         guard !barra.escondido else { return }
-        guard faixaLigada, Itens.podeLer, !fotografando, let j = barra.seta.button?.window, let tela = j.screen else { return barra.esconder() }
+        // Com o véu, a foto sairia dele, e não da barra: ficam as da última vez.
+        guard faixaLigada, Itens.podeLer, !fotografando, !veu.ativo, let j = barra.seta.button?.window, let tela = j.screen else { return barra.esconder() }
         fotografando = true
         let seta = paraCima(j.frame), telaCG = paraCima(tela.frame)
         let faixaDaBarra = CGRect(x: telaCG.minX, y: telaCG.minY, width: telaCG.width, height: alturaDaBarra(tela))
@@ -150,9 +158,38 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // Clicou num ícone da faixa: mostra a barra, espera o ícone parar no lugar e o aperta.
+    // Clicou num ícone da faixa. Os do sistema (Espelhamento, por exemplo) continuam respondendo escondidos:
+    // aperta direto, e o menu abre logo abaixo da faixa. Os dos apps deixam de existir para a acessibilidade
+    // quando somem (erro -25201): abre a barra por baixo do véu e clica no ícone lá.
+    private func escolheu(_ alvo: ItemBarra) {
+        guard let el = alvo.elemento else { return revelar(alvo) }
+        DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+            let deu = Itens.apertar(el)
+            registrar("aperta escondido \(alvo.nome): \(deu)")
+            if !deu { DispatchQueue.main.async { self?.revelar(alvo) } }
+        }
+    }
+
+    // Cobre a barra de cada tela com uma foto dela, então mostra a barra, espera o ícone parar e clica nele.
     private func revelar(_ alvo: ItemBarra) {
         relogio?.invalidate()
+        let telas = NSScreen.screens.map { t -> (NSRect, CGRect) in
+            let h = alturaDaBarra(t)
+            let q = NSRect(x: t.frame.minX, y: t.frame.maxY - h, width: t.frame.width, height: h)
+            return (q, paraCima(q))
+        }
+        Task { @MainActor [weak self] in
+            var partes: [(NSRect, CGImage)] = []
+            for (q, cg) in telas { if let f = await Itens.foto(de: cg) { partes.append((q, f)) } }
+            guard let self else { return }
+            if partes.count == telas.count { self.veu.cobrir(partes) }
+            self.abrirEClicar(alvo)
+        }
+    }
+
+    private func abrirEClicar(_ alvo: ItemBarra) {
+        let antes = Set(CGOnScreenWindowList().onScreenWindows().map(\.number))
+        func esperarMenu() { self.esperarMenu(de: alvo.pid, antes: antes) }
         barra.mostrar()
         var ultimo: CGRect?
         let inicio = Date()
@@ -168,18 +205,58 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     guard let self, !self.barra.escondido else { return }
                     // Parado = o mesmo quadro duas vezes seguidas; deslizando, o menu abriria no meio do caminho.
                     registrar("procura \(alvo.nome) em \(ponto): \(achado.map { "\($0.1)" } ?? "nada")")
+                    // A acessibilidade já dá o lugar final enquanto o ícone ainda desliza até ele: o clique
+                    // cairia no vizinho. Espera o deslize acabar e pergunta de novo.
                     if let (_, q) = achado, q == ultimo {
-                        Itens.clicar(em: CGPoint(x: q.midX, y: q.midY))
-                        return self.armar(1.5)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            DispatchQueue.global(qos: .userInteractive).async {
+                                // Com o ícone na barra, o elemento dele volta a responder ao apertar.
+                                if let (el, r) = Itens.noPonto(ponto, de: alvo), Itens.apertar(el) { return registrar("apertou \(alvo.nome) em \(r)") }
+                                registrar("clica \(alvo.nome) em \(q)")
+                                Itens.clicar(em: CGPoint(x: q.midX, y: q.midY))
+                            }
+                            esperarMenu()
+                        }
+                        return
                     }
-                    if let deNovo { Itens.apertar(deNovo); return self.armar(1.5) }
-                    if demorou { return self.armar(TimeInterval(self.prefs.integer(forKey: "segundos"))) }
+                    if let deNovo { Itens.apertar(deNovo); return esperarMenu() }
+                    // Não achou: tira o véu e deixa a barra aberta para clicar com a mão.
+                    if demorou { self.veu.tirar(depois: 0); return self.armar(TimeInterval(self.prefs.integer(forKey: "segundos"))) }
                     ultimo = achado?.1
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { passo() }
                 }
             }
         }
         passo()
+    }
+
+    // Fecha a barra assim que o menu do ícone fecha. Se em 3 s nenhum menu abriu (o app abriu uma janela), fecha também.
+    // Fechar a barra com o menu aberto tira o ícone de baixo dele, e o menu pula ou some: por isso o menu é
+    // procurado na lista de janelas, entre as que não existiam antes do clique.
+    private func esperarMenu(de pid: pid_t, antes: Set<Int>, desde inicio: Date = Date(), viu: Bool = false) {
+        relogio?.invalidate()
+        relogio = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            guard !self.barra.escondido else { return self.veu.tirar(depois: 0) }
+            let aberto = self.menuAberto(de: pid, antes: antes) || NSEvent.pressedMouseButtons != 0
+            if aberto, !viu { registrar("menu abriu") }
+            let passou = Date().timeIntervalSince(inicio)
+            if (aberto && passou < 600) || (!viu && passou < 3) { return self.esperarMenu(de: pid, antes: antes, desde: inicio, viu: viu || aberto) }
+            registrar("menu fechou")
+            self.esconderBarra()
+            self.veu.tirar(depois: 0.9)
+        }
+    }
+
+    // Uma janela nova de menu, ou do app dono do ícone pendurada na barra (um popover).
+    private func menuAberto(de pid: pid_t, antes: Set<Int>) -> Bool {
+        let meu = ProcessInfo.processInfo.processIdentifier
+        let bandas = AutoCollapsePopupGuard.screenDisplays().map(\.menuBarBand)
+        return CGOnScreenWindowList().onScreenWindows().contains { j in
+            guard j.ownerPID != meu, !antes.contains(j.number) else { return false }
+            if j.layer == AutoCollapsePopupGuard.popUpMenuLayer { return true }
+            return j.ownerPID == pid && bandas.contains { AutoCollapsePopupGuard.hangs(j.frame, from: $0) }
+        }
     }
 
     private var estilo: Estilo { Estilo(rawValue: prefs.string(forKey: "estilo") ?? "") ?? .setinha }
@@ -284,7 +361,14 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         estilos.addItem(.separator())
         estilos.addItem(item(texto("Invisível (aparece com o mouse na barra)", "Invisible (shows when the pointer is on the menu bar)"), #selector(alternarInvisivel), prefs.bool(forKey: "invisivel")))
         m.addItem(withTitle: texto("Estilo da setinha", "Arrow style"), action: nil, keyEquivalent: "").submenu = estilos
-        m.addItem(item(texto("Mostrar escondidos numa faixa (⌥-clique abre na barra)", "Show hidden icons in a strip (⌥-click opens in the bar)"), #selector(alternarFaixa), faixaLigada))
+        let formatos = NSMenu()
+        for (faixa, t) in [(false, texto("Na própria barra", "In the menu bar")),
+                           (true, texto("Numa faixa embaixo da barra (⌥-clique abre na barra)", "In a strip below the menu bar (⌥-click opens in the bar)"))] {
+            let i = item(t, #selector(trocarFormato(_:)), faixa == faixaLigada)
+            i.representedObject = faixa
+            formatos.addItem(i)
+        }
+        m.addItem(withTitle: texto("Onde mostrar os escondidos", "Where to show hidden icons"), action: nil, keyEquivalent: "").submenu = formatos
         if faixaLigada, !Itens.podeLer {
             m.addItem(item(texto("Liberar Acessibilidade para a faixa…", "Allow Accessibility for the strip…"), #selector(liberarLeitura), false))
         } else if faixaLigada, !Itens.podeFotografar {
@@ -323,7 +407,13 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         desenhar()
     }
 
-    @objc private func alternarFaixa() { prefs.set(!faixaLigada, forKey: "faixa") }
+    @objc private func trocarFormato(_ i: NSMenuItem) {
+        guard let faixa = i.representedObject as? Bool, faixa != faixaLigada else { return }
+        prefs.set(faixa, forKey: "faixa")
+        fecharFaixa()
+        if faixa, !Itens.podeLer { Itens.pedirLeitura() }
+        else if faixa, !Itens.podeFotografar { Itens.pedirFoto() }
+    }
 
     @objc private func liberarLeitura() {
         Itens.pedirLeitura()

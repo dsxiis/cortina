@@ -164,3 +164,44 @@ private final class BotaoDaFaixa: NSView {
         if bounds.contains(convert(event.locationInWindow, from: nil)) { aoClicar?(item) }
     }
 }
+
+// O macOS só abre o menu do ícone de um app quando o ícone está na barra. Para clicar num deles sem que
+// ele apareça entrando e saindo, a barra abre por baixo de uma foto dela mesma, tirada antes de abrir.
+// A foto deixa o clique passar e fica abaixo dos menus, que abrem por cima dela.
+final class Veu {
+    private var paineis: [NSPanel] = []
+    var ativo: Bool { !paineis.isEmpty }
+
+    // `partes`: o quadro da barra de cada tela, em coordenadas do Cocoa, e a foto dele.
+    func cobrir(_ partes: [(NSRect, CGImage)]) {
+        tirar(depois: 0)
+        for (quadro, foto) in partes {
+            let p = NSPanel(contentRect: quadro, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            p.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
+            p.isOpaque = true
+            p.hasShadow = false
+            p.ignoresMouseEvents = true
+            p.isReleasedWhenClosed = false
+            p.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+            let v = NSImageView(frame: NSRect(origin: .zero, size: quadro.size))
+            v.image = NSImage(cgImage: foto, size: quadro.size)
+            v.imageScaling = .scaleAxesIndependently
+            p.contentView = v
+            p.orderFrontRegardless()
+            paineis.append(p)
+        }
+    }
+
+    // Some aos poucos depois de `atraso`, o tempo de a barra fechar por baixo.
+    func tirar(depois atraso: TimeInterval = 0.7) {
+        let saindo = paineis
+        paineis = []
+        guard !saindo.isEmpty else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + atraso) {
+            NSAnimationContext.runAnimationGroup({ c in
+                c.duration = atraso > 0 ? 0.15 : 0
+                saindo.forEach { $0.animator().alphaValue = 0 }
+            }, completionHandler: { saindo.forEach { $0.orderOut(nil) } })
+        }
+    }
+}
