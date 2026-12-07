@@ -221,7 +221,8 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 var desvio: [Int: CGFloat] = [:]
                 var usados = Set<Int>()
                 for (n, v) in lista.enumerated() {
-                    guard let k = agora.firstIndex(where: { $0.mesmo(v) }), abs(agora[k].quadro.width - v.quadro.width) < 0.5 else { continue }
+                    // A largura muda 1 ou 2 pt de uma tela para a outra (a pílula do Espelhamento): só conta como outro ícone se mudar muito.
+                    guard let k = agora.indices.first(where: { !usados.contains($0) && agora[$0].mesmo(v) }), abs(agora[k].quadro.width - v.quadro.width) < 4 else { continue }
                     desvio[n] = agora[k].quadro.minX - seta.minX - v.daSeta
                     usados.insert(k)
                 }
@@ -236,12 +237,25 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Fecha com o fundo da barra por cima e os ícones nele, que encolhem e somem no lugar enquanto o
     // macOS os leva embora por baixo. Sem fundo guardado, fecha como antes.
-    private func fecharComPalco(_ r: Int) {
+    // `refazer`: os ícones mudaram de ordem enquanto a barra estava aberta (um arrastado com ⌘, um app novo).
+    // O macOS renumera as posições, e a guardada do espaçador deixaria um ícone entre ele e a setinha, à
+    // mostra até a Cortina achar o lugar de novo. Então ela procura o lugar já ao fechar, por baixo da foto.
+    private func fecharComPalco(_ r: Int, refazer: Bool = false) {
+        if refazer { barra.esquecerLugares() }
         let lista = comFoto
         guard anima, !lista.isEmpty, let partes = trechos(), let cenas = cenas(partes, muros: muros(), lista: lista) else { return barra.esconder() }
         palco.mostrar(cenas, entrando: false)
         barra.esconder()
-        depois(Self.tempoFechando, rodada: r) { [weak self] in self?.palco.tirar() }
+        // A foto só sai com os espaçadores no lugar: procurar leva de 0,2 s a uns 3 s.
+        func esperar(_ restam: Int) {
+            depois(0.2, rodada: r) { [weak self] in
+                guard let self else { return }
+                if (self.barra.escondido && !self.barra.ocupada) || restam == 0 {
+                    self.depois(refazer ? 0.3 : 0, rodada: r) { self.palco.tirar() }
+                } else { esperar(restam - 1) }
+            }
+        }
+        depois(Self.tempoFechando - 0.2, rodada: r) { esperar(25) }
     }
 
     // Esconde a barra, mas antes vê quais ícones vão sumir e, se mudaram, fotografa-os enquanto estão nela.
@@ -297,7 +311,10 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     registrar("fotografou os ícones: " + self.itens.map { "\($0.nome) \($0.fotos.values.map(\.lugar.minX))" }.joined(separator: " | "))
                 }
                 guard self.rodada == r, !self.barra.escondido else { return }
-                self.fecharComPalco(r)
+                let chave = { (i: ItemBarra) in "\(i.pid) \(i.ordem) \(i.descricao)" }
+                let mudouOrdem = !antigos.isEmpty && lista.map(chave) != antigos.map(chave)
+                if mudouOrdem { registrar("ícones mudaram de ordem: procura o lugar dos espaçadores") }
+                self.fecharComPalco(r, refazer: mudouOrdem)
             }
         }
     }

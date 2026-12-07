@@ -15,6 +15,8 @@ final class Barra {
     let seta: NSStatusItem
     private var espacadores: [NSStatusItem] = []
     private var ajustando = false
+    // Mexendo nos espaçadores: a barra ainda não está no lugar.
+    var ocupada: Bool { ajustando }
     private var lugares: [Int: Double] = [:]
     // Espaçadores já encolhidos, a caminho de sair da barra.
     private var saindo: [NSStatusItem] = []
@@ -59,6 +61,9 @@ final class Barra {
         }
         alinhar { [weak self] in self?.fechar() }
     }
+
+    // As posições guardadas não servem mais: no próximo fechar, os espaçadores procuram o lugar.
+    func esquecerLugares() { lugares = [:] }
 
     private func fechar() {
         let antes = distanciaDaBorda
