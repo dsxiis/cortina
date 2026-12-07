@@ -16,6 +16,10 @@ final class Barra {
     private var espacadores: [NSStatusItem] = []
     private var ajustando = false
     private var lugares: [Int: Double] = [:]
+    // Espaçadores já encolhidos, a caminho de sair da barra.
+    private var saindo: [NSStatusItem] = []
+    // Muda a cada abrir: uma espera de antes dele não vale mais.
+    private var rodada = 0
     // Última posição em que um espaçador ficou colado: quase sempre serve de novo.
     private var ultimaBoa = Barra.posicaoInicial + 1
 
@@ -29,6 +33,22 @@ final class Barra {
 
     func esconder() {
         guard !escondido, !ajustando else { return }
+        // Fechou de novo antes de eles saírem: basta alargar outra vez.
+        if saindo.count == quantos {
+            espacadores = saindo
+            saindo = []
+            return fechar()
+        }
+        tirarSaindo()
+        // Já se sabe onde ficam: entram largos, e os ícones somem de uma vez, sem antes dar um passo.
+        if espacadores.isEmpty, (0..<quantos).allSatisfy({ lugares[$0] != nil }) {
+            completarEspacadores(largura: Barra.larguraFechada)
+            fechar()
+            ajustando = true
+            return esperarLugar { [weak self] in
+                self?.alinhar { self?.aplicarLargura() }
+            }
+        }
         if completarEspacadores() {
             ajustando = true
             esperarLugar { [weak self] in
@@ -37,14 +57,15 @@ final class Barra {
             }
             return
         }
-        alinhar { [weak self] in
-            guard let self else { return }
-            let antes = self.distanciaDaBorda
-            self.escondido = true
-            self.aplicarLargura()
-            self.aoMudar?()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.conferirSeta(antes) }
-        }
+        alinhar { [weak self] in self?.fechar() }
+    }
+
+    private func fechar() {
+        let antes = distanciaDaBorda
+        escondido = true
+        aplicarLargura()
+        aoMudar?()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.conferirSeta(antes) }
     }
 
     // Se a setinha foi empurrada junto com os ícones, não sobra onde clicar: abre de novo.
@@ -61,14 +82,31 @@ final class Barra {
     func mostrar() {
         guard escondido else { return }
         escondido = false
+        rodada += 1
+        ajustando = false
         // Mesmo com largura 0, cada um ocupa 16 pt, então só ficam na barra com ela fechada.
         // Ao tirar um item, o macOS apaga a posição dele: guarda antes, para devolver ao mesmo lugar.
-        for (i, e) in espacadores.enumerated() {
+        for (i, _) in espacadores.enumerated() {
             lugares[i] = UserDefaults.standard.object(forKey: Barra.chave(Barra.nomeEspacador(i))) as? Double
-            NSStatusBar.system.removeStatusItem(e)
         }
+        // Tirado ainda largo, o macOS traz os ícones de fora da barra e eles passam do lugar.
+        // Encolhido antes, eles só aparecem onde ficam.
+        saindo += espacadores
         espacadores = []
+        for e in saindo { e.length = 0 }
         aoMudar?()
+        let r = rodada
+        // Tirados junto com o encolher, o macOS faz as duas coisas como uma só, e eles passam do lugar.
+        // Em 0,3 s os ícones já estão quase parados, e o passo de 32 pt que falta vira o fim do mesmo movimento.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, self.rodada == r, !self.escondido else { return }
+            self.tirarSaindo()
+        }
+    }
+
+    private func tirarSaindo() {
+        for e in saindo { NSStatusBar.system.removeStatusItem(e) }
+        saindo = []
     }
 
     // O vão que o espaçador abre na barra. Na tela em que ele não coube, não há vão.
@@ -81,6 +119,7 @@ final class Barra {
     func telasMudaram() {
         if escondido, espacadores.count < quantos {
             mostrar()
+            tirarSaindo()
             esconder()
         } else {
             aplicarLargura()
@@ -105,10 +144,10 @@ final class Barra {
     }
 
     @discardableResult
-    private func completarEspacadores() -> Bool {
+    private func completarEspacadores(largura: CGFloat = 0) -> Bool {
         guard espacadores.count < quantos else { return false }
         for i in espacadores.count..<quantos {
-            espacadores.append(Barra.novoEspacador(i, posicao: lugares[i] ?? Barra.posicaoInicial + Double(i + 1)))
+            espacadores.append(Barra.novoEspacador(i, posicao: lugares[i] ?? Barra.posicaoInicial + Double(i + 1), largura: largura))
         }
         return true
     }
@@ -150,8 +189,9 @@ final class Barra {
     // O macOS leva um instante para colocar um item novo, mais ainda com o Mac ocupado.
     // Medir antes disso daria o encaixe por certo.
     private func esperarLugar(_ restam: Int = 10, _ fim: @escaping () -> Void) {
+        let r = rodada
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-            guard let self else { return }
+            guard let self, self.rodada == r else { return }
             if restam == 0 || self.espacadores.allSatisfy(self.temLugar) { fim() } else { self.esperarLugar(restam - 1, fim) }
         }
     }
@@ -182,10 +222,10 @@ final class Barra {
 
     // MARK: Itens
 
-    private static func novoEspacador(_ i: Int, posicao: Double) -> NSStatusItem {
+    private static func novoEspacador(_ i: Int, posicao: Double, largura: CGFloat = 0) -> NSStatusItem {
         let nome = nomeEspacador(i)
         definirPosicao(posicao, nome: nome)
-        let item = NSStatusBar.system.statusItem(withLength: 0)
+        let item = NSStatusBar.system.statusItem(withLength: largura)
         item.autosaveName = nome
         item.button?.isEnabled = false
         return item
