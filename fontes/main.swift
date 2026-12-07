@@ -44,6 +44,18 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var fotografando = false
     // Cada abrir ou fechar ganha um número; o que ainda estava esperando de um anterior desiste.
     private var rodada = 0
+    // Abrindo: a foto ainda está sendo preparada e a barra ainda conta como fechada. Passar o mouse começa a
+    // abrir e o clique chega logo depois; sem isto, ele abria de novo e a foto piscava.
+    private var abrindo = false
+    // Clicou enquanto a barra ainda procurava o lugar dos espaçadores ao fechar: abre quando ela terminar.
+    private var abrirDepois = false
+    // Do clique de fechar até a foto sair: um clique nesse meio-tempo fecharia de novo, sem foto.
+    private var fechando = false {
+        didSet { if fechando { fechouEm = Date() } }
+    }
+    private var fechouEm = Date.distantPast
+    // Se algo der errado no meio, depois disto a Cortina volta a aceitar cliques.
+    private var fechandoDeVerdade: Bool { fechando && Date().timeIntervalSince(fechouEm) < 7 }
     // Acessibilidade acha os ícones; Gravação de Tela os fotografa. Sem as duas, eles entram deslizando.
     private var anima: Bool { Itens.podeLer && Itens.podeFotografar }
     private lazy var guarda = AutoCollapsePopupGuard(menuBarItemOwners: {
@@ -90,6 +102,11 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Passar o mouse acabou de abrir: este clique queria abrir, não fechar.
         let acabouDeAbrir = Date().timeIntervalSince(abriuPassando) < 0.7
         registrar("clicou: escondido \(barra.escondido)")
+        if abrindo { return }
+        if fechandoDeVerdade || (barra.ocupada && !barra.escondido) {
+            abrirDepois = true
+            return
+        }
         if barra.escondido { abrirBarra() }
         else if !acabouDeAbrir { esconderBarra() }
     }
@@ -185,12 +202,17 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Abre com o fundo da barra por cima, onde os ícones crescem no lugar; por baixo, o macOS os traz deslizando.
     private func abrirBarra() {
-        guard barra.escondido else { return }
+        guard barra.escondido, !abrindo else { return }
+        // Abrir vence um fechamento ainda em andamento: o que ele esperava desiste com a rodada nova.
+        fechando = false
+        abrirDepois = false
         rodada += 1
         let r = rodada, lista = comFoto
         guard anima, !lista.isEmpty, let partes = trechos() else { return barra.mostrar() }
         let muro = muros()
+        abrindo = true
         Task { @MainActor in
+            defer { abrindo = false }
             let faltam = partes.filter { vaziaQueServe($0.tela, banda: $0.quadro, muro: muro[chave($0.tela)] ?? $0.quadro.minX) == nil }
             if !faltam.isEmpty {
                 registrar("fotografa a barra")
@@ -243,7 +265,10 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func fecharComPalco(_ r: Int, refazer: Bool = false) {
         if refazer { barra.esquecerLugares() }
         let lista = comFoto
-        guard anima, !lista.isEmpty, let partes = trechos(), let cenas = cenas(partes, muros: muros(), lista: lista) else { return barra.esconder() }
+        guard anima, !lista.isEmpty, let partes = trechos(), let cenas = cenas(partes, muros: muros(), lista: lista) else {
+            fechando = false
+            return barra.esconder()
+        }
         palco.mostrar(cenas, entrando: false)
         barra.esconder()
         // A foto só sai com os espaçadores no lugar: procurar leva de 0,2 s a uns 3 s.
@@ -251,6 +276,11 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             depois(0.2, rodada: r) { [weak self] in
                 guard let self else { return }
                 if (self.barra.escondido && !self.barra.ocupada) || restam == 0 {
+                    self.fechando = false
+                    if self.abrirDepois {
+                        self.abrirDepois = false
+                        return self.abrirBarra()
+                    }
                     self.depois(refazer ? 0.3 : 0, rodada: r) { self.palco.tirar() }
                 } else { esperar(restam - 1) }
             }
@@ -260,12 +290,14 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Esconde a barra, mas antes vê quais ícones vão sumir e, se mudaram, fotografa-os enquanto estão nela.
     private func esconderBarra() {
-        guard !barra.escondido else { return }
+        // Já fechando (o fechar sozinho pode chegar no meio): recomeçar cancelaria a espera da foto.
+        guard !barra.escondido, !fechandoDeVerdade else { return }
         rodada += 1
         let r = rodada
         palco.tirar(devagar: false)
         guard Itens.podeLer, !fotografando, let j = barra.seta.button?.window, let tela = j.screen else { return barra.esconder() }
         fotografando = true
+        fechando = true
         let seta = paraCima(j.frame), telaCG = paraCima(tela.frame)
         let bandaDaSeta = CGRect(x: telaCG.minX, y: telaCG.minY, width: telaCG.width, height: alturaDaBarra(tela))
         // A barra de cada tela, e quanto a setinha dela está deslocada da desta.
@@ -310,7 +342,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                     registrar("fotografou os ícones: " + self.itens.map { "\($0.nome) \($0.fotos.values.map(\.lugar.minX))" }.joined(separator: " | "))
                 }
-                guard self.rodada == r, !self.barra.escondido else { return }
+                guard self.rodada == r, !self.barra.escondido else { self.fechando = false; return }
                 let chave = { (i: ItemBarra) in "\(i.pid) \(i.ordem) \(i.descricao)" }
                 let mudouOrdem = !antigos.isEmpty && lista.map(chave) != antigos.map(chave)
                 if mudouOrdem { registrar("ícones mudaram de ordem: procura o lugar dos espaçadores") }
