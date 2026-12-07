@@ -12,11 +12,15 @@ final class Palco {
         let fundo: CGImage
         // Um retalho da barra sem os ícones por cima do `fundo`, para eles sumirem sem deixar a foto deles.
         var retalho: (CGImage, NSRect)? = nil
-        // Os ícones, com o quadro dentro do trecho.
-        var icones: [(NSImage, NSRect)] = []
+        // Os ícones, com um número (o lugar na lista da Cortina) e o quadro dentro do trecho.
+        var icones: [(Int, NSImage, NSRect)] = []
+        // O x da setinha nesta tela, em coordenadas do Cocoa.
+        var setaX: CGFloat = 0
     }
 
     private var paineis: [NSPanel] = []
+    // Por painel: a setinha e a camada de cada ícone, para `rearrumar`.
+    private var montados: [(cena: Cena, raiz: CALayer, camadas: [Int: CALayer])] = []
     var ativo: Bool { !paineis.isEmpty }
 
     // `entrando`: os ícones crescem e aparecem, do mais perto da setinha para longe.
@@ -27,7 +31,9 @@ final class Palco {
             let p = NSPanel(contentRect: cena.quadro, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             // Acima da barra e abaixo dos menus que abrirem nela.
             p.level = NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue - 1)
-            p.isOpaque = true
+            // Transparente por baixo da foto: `rearrumar` abre buracos nela.
+            p.isOpaque = false
+            p.backgroundColor = .clear
             p.hasShadow = false
             p.ignoresMouseEvents = true
             p.isReleasedWhenClosed = false
@@ -45,19 +51,22 @@ final class Palco {
                 r.contentsGravity = .resize
                 camada.addSublayer(r)
             }
-            let ordem = entrando ? cena.icones.sorted { $0.1.midX > $1.1.midX } : cena.icones.sorted { $0.1.midX < $1.1.midX }
-            for (i, (img, q)) in ordem.enumerated() {
+            let ordem = entrando ? cena.icones.sorted { $0.2.midX > $1.2.midX } : cena.icones.sorted { $0.2.midX < $1.2.midX }
+            var camadas: [Int: CALayer] = [:]
+            for (i, (id, img, q)) in ordem.enumerated() {
                 let l = CALayer()
                 l.frame = q
                 l.contents = img.layerContents(forContentsScale: p.backingScaleFactor)
                 l.contentsScale = p.backingScaleFactor
                 l.contentsGravity = .resize
                 camada.addSublayer(l)
+                camadas[id] = l
                 animar(l, entrando: entrando, atraso: 0.03 * Double(i))
             }
             p.contentView = raiz
             p.orderFrontRegardless()
             paineis.append(p)
+            montados.append((cena, camada, camadas))
         }
     }
 
@@ -89,12 +98,73 @@ final class Palco {
         }
     }
 
+    // Os ícones da barra mudaram enquanto ela estava fechada (app aberto ou fechado). Por baixo, os de verdade
+    // já pararam no lugar novo. Na foto, cada ícone que ficou desliza até lá (`desvio`: número -> quanto andou),
+    // o que saiu encolhe, e no lugar de cada novo (`novos`: da borda esquerda da setinha, x e largura) a foto
+    // esmaece e deixa ver o de verdade. Sem foto nova: ela acenderia o aviso de gravação.
+    static let tempoRearrumando: TimeInterval = 0.3
+
+    func rearrumar(desvio: [Int: CGFloat], novos: [(x: CGFloat, largura: CGFloat)]) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        for (cena, raiz, camadas) in montados {
+            for (id, l) in camadas {
+                guard let dx = desvio[id] else {
+                    animar(l, entrando: false, atraso: 0)
+                    continue
+                }
+                guard abs(dx) >= 0.5 else { continue }
+                let de = l.position
+                l.position = CGPoint(x: de.x + dx, y: de.y)
+                let a = CABasicAnimation(keyPath: "position")
+                a.fromValue = NSValue(point: de)
+                a.duration = 0.25
+                a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                l.add(a, forKey: "andar")
+            }
+            guard !novos.isEmpty else { continue }
+            // Máscara: tudo, menos os buracos; em cada buraco, uma tampa que esmaece.
+            let tamanho = raiz.bounds
+            // Juntos quando se encostam: na regra par-ímpar, dois buracos sobrepostos voltariam a tampar.
+            var buracos: [CGRect] = []
+            for n in novos.sorted(by: { $0.x < $1.x }) {
+                let b = CGRect(x: cena.setaX - cena.quadro.minX + n.x - 2, y: 0, width: n.largura + 4, height: tamanho.height)
+                if let u = buracos.last, u.maxX >= b.minX { buracos[buracos.count - 1] = u.union(b) } else { buracos.append(b) }
+            }
+            let mascara = CALayer()
+            mascara.frame = tamanho
+            let resto = CAShapeLayer()
+            resto.frame = tamanho
+            let caminho = CGMutablePath()
+            caminho.addRect(tamanho)
+            buracos.forEach { caminho.addRect($0) }
+            resto.path = caminho
+            resto.fillRule = .evenOdd
+            resto.fillColor = NSColor.black.cgColor
+            mascara.addSublayer(resto)
+            for b in buracos {
+                let tampa = CALayer()
+                tampa.frame = b
+                tampa.backgroundColor = NSColor.black.cgColor
+                tampa.opacity = 0
+                let a = CABasicAnimation(keyPath: "opacity")
+                a.fromValue = 1
+                a.duration = 0.25
+                tampa.add(a, forKey: nil)
+                mascara.addSublayer(tampa)
+            }
+            raiz.mask = mascara
+        }
+    }
+
     // Quanto tempo as animações de `n` ícones levam para acabar.
     static func duracao(_ n: Int) -> TimeInterval { 0.03 * Double(max(0, n - 1)) + 0.3 }
 
     func tirar(depois atraso: TimeInterval = 0, devagar: Bool = true) {
         let saindo = paineis
         paineis = []
+        montados = []
         guard !saindo.isEmpty else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + atraso) {
             guard devagar else { return saindo.forEach { $0.orderOut(nil) } }

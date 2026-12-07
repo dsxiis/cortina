@@ -154,9 +154,10 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let escala = CGFloat(v.foto.width) / banda.width
             guard q.width > 0, let fundo = v.foto.cropping(to: CGRect(x: (inicio - banda.minX) * escala, y: 0, width: q.width * escala, height: CGFloat(v.foto.height))) else { return nil }
             var c = Palco.Cena(quadro: q, fundo: fundo)
-            c.icones = lista.compactMap { i in
+            c.setaX = setaX
+            c.icones = lista.enumerated().compactMap { n, i in
                 guard let f = i.fotos[chave(t)] ?? i.fotos.values.first else { return nil }
-                return (f.imagem, NSRect(x: setaX + f.lugar.minX - q.minX, y: (q.height - f.lugar.height) / 2, width: f.lugar.width, height: f.lugar.height))
+                return (n, f.imagem, NSRect(x: setaX + f.lugar.minX - q.minX, y: (q.height - f.lugar.height) / 2, width: f.lugar.width, height: f.lugar.height))
             }
             cenas.append(c)
         }
@@ -202,7 +203,34 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let cenas = cenas(partes, muros: muro, lista: lista) else { return barra.mostrar() }
             palco.mostrar(cenas, entrando: true)
             barra.mostrar()
-            depois(Self.tempoAbrindo, rodada: r) { [weak self] in self?.palco.tirar() }
+            depois(Self.tempoAbrindo, rodada: r) { [weak self] in self?.conferirAoAbrir(r, lista: lista) }
+        }
+    }
+
+    // Os ícones guardados são de quando a barra fechou. Se um app abriu ou fechou depois, os de verdade não
+    // batem com a foto: antes de tirá-la, ela se ajeita até ficar igual à barra.
+    private func conferirAoAbrir(_ r: Int, lista: [ItemBarra]) {
+        guard let j = barra.seta.button?.window, let tela = j.screen else { return palco.tirar() }
+        let seta = paraCima(j.frame), telaCG = paraCima(tela.frame)
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let agora = Itens.escondidos(seta: seta, tela: telaCG)
+            DispatchQueue.main.async {
+                guard let self, self.rodada == r else { return }
+                // Lista vazia é a acessibilidade que falhou, não a barra que esvaziou.
+                guard !agora.isEmpty else { return self.palco.tirar() }
+                var desvio: [Int: CGFloat] = [:]
+                var usados = Set<Int>()
+                for (n, v) in lista.enumerated() {
+                    guard let k = agora.firstIndex(where: { $0.mesmo(v) }), abs(agora[k].quadro.width - v.quadro.width) < 0.5 else { continue }
+                    desvio[n] = agora[k].quadro.minX - seta.minX - v.daSeta
+                    usados.insert(k)
+                }
+                let novos = agora.indices.filter { !usados.contains($0) }.map { (x: agora[$0].quadro.minX - seta.minX, largura: agora[$0].quadro.width) }
+                guard desvio.count < lista.count || !novos.isEmpty || desvio.values.contains(where: { abs($0) >= 0.5 }) else { return self.palco.tirar() }
+                registrar("ícones mudaram ao abrir: \(novos.count) novos, \(lista.count - desvio.count) saíram, \(desvio.values.filter { abs($0) >= 0.5 }.count) andaram")
+                self.palco.rearrumar(desvio: desvio, novos: novos)
+                self.depois(Palco.tempoRearrumando, rodada: r) { [weak self] in self?.palco.tirar() }
+            }
         }
     }
 
