@@ -1,6 +1,6 @@
 # Cortina
 
-Hides menu bar icons on macOS 27. Click the arrow and the hidden icons appear in a small strip under the menu bar. Click one to use it.
+Hides menu bar icons on macOS 27. Click the arrow and the hidden icons appear in place in the menu bar.
 
 ![Icons shown, then hidden](previa.png)
 
@@ -10,7 +10,7 @@ On macOS 27, Hidden Bar and similar apps hide icons by turning on the system's a
 
 Cortina does not use that mode. It places invisible spacers next to its arrow, and the icons to their left no longer fit on the bar. It has no network code.
 
-Showing those icons in the bar again makes macOS slide them in from the far left, across half the screen on an external display. So Cortina shows them in a strip under the bar instead, where each one appears in place. Clicking a system icon in the strip opens its menu right there. An app's icon only answers from the bar, so Cortina covers the bar with a picture of itself, brings the icon back underneath and opens it, then hides it again when the menu closes.
+Showing those icons again makes macOS slide them in from the end of the app menus, across half the screen on an external display, and hiding them slides them back. Nothing inside the menu bar changes that. So while macOS moves them, Cortina covers that part of the bar with a picture of it, where each icon grows or shrinks in its own place. When the real icons stop, the picture goes away and the bar underneath looks the same.
 
 ## Install
 
@@ -26,29 +26,30 @@ The script builds the app on your Mac and copies it to `/Applications`.
 
 ## Permissions
 
-The strip needs two permissions, which Cortina asks for the first time it opens:
+Icons appearing in place needs two permissions, which Cortina asks for the first time it opens:
 
-- **Accessibility**, to find the hidden icons and click them.
-- **Screen Recording**, to show what each icon looks like. Without it the strip shows the app icons instead. macOS asks you to reopen Cortina after you turn it on.
+- **Accessibility**, to find the hidden icons and where the app menus end.
+- **Screen Recording**, to take the pictures of the bar and of each icon. macOS asks you to reopen Cortina after you turn it on.
 
-To choose between the strip and the bar itself, right-click the arrow and open **Where to show hidden icons**. Without Accessibility, Cortina always uses the bar.
+Without them, Cortina still hides and shows the icons, but they slide in and out as macOS moves them.
+
+Every picture turns on macOS's screen recording dot next to the clock for a few seconds, and the dot nudges the menu bar icons a few points. So Cortina takes as few as it can: it keeps the picture of the bar and only takes new pictures of the icons when they change.
 
 ## Use
 
 - **Choose what hides:** hold ⌘ and drag icons to the left of the arrow.
-- **Show in the bar:** ⌥-click the arrow.
 - **Options:** right-click the arrow to change its style (chevron, arrow, dot, line, three dots or invisible), the auto-hide delay, show on hover and open at login.
 
 ## Limits
 
 - Tested on macOS 27.2.1 with a notched MacBook Pro and a 1920 pt external display. Please open an issue with your display sizes if icons stay visible or macOS shows its own `«` button.
 - System indicators that appear left of the arrow, such as the screen recording one, hide too.
-- The strip shows each icon as it looked the last time it was in the bar. Icons that change on their own, like a timer, may look older there.
+- While they appear, icons look the way they did the last time Cortina took their picture. One that changes on its own, like a timer, may change when the picture goes away.
 - A macOS update can change how the menu bar lays out icons and break this.
 
 ## Em português
 
-A Cortina esconde os ícones da barra de menu no macOS 27 sem travar o relógio e as notificações. Ao clicar na bolinha, os escondidos aparecem numa faixa embaixo da barra. Instale com os comandos acima e libere Acessibilidade e Gravação de Tela quando o Mac pedir. Para escolher o que some, segure ⌘ e arraste o ícone para a esquerda da setinha. Para ver os escondidos na própria barra, clique com o botão direito na bolinha e escolha em **Onde mostrar os escondidos**.
+A Cortina esconde os ícones da barra de menu no macOS 27 sem travar o relógio e as notificações. Ao clicar na bolinha, os escondidos aparecem no próprio lugar na barra, sem vir deslizando. Instale com os comandos acima e libere Acessibilidade e Gravação de Tela quando o Mac pedir. Para escolher o que some, segure ⌘ e arraste o ícone para a esquerda da setinha.
 
 ## Credits
 

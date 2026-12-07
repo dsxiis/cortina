@@ -2,6 +2,13 @@ import AppKit
 import ApplicationServices
 import ScreenCaptureKit
 
+struct Foto {
+    let imagem: NSImage
+    // Em relação à setinha daquela tela: x a partir da borda esquerda dela. A foto passa um pouco do ícone
+    // (a pílula de alguns).
+    let lugar: CGRect
+}
+
 // Um ícone da barra de menu de outro app. Só aparece na lista de acessibilidade enquanto está à mostra:
 // escondido, o macOS 27 o tira até de lá. Por isso a foto e a posição vêm da última vez em que esteve na barra.
 struct ItemBarra {
@@ -12,16 +19,10 @@ struct ItemBarra {
     let ordem: Int
     // Em pontos, com a origem no canto de cima da tela principal, como a acessibilidade dá.
     let quadro: CGRect
-    var imagem: NSImage?
-    // Distância do centro do ícone à setinha: a mesma em qualquer tela, porque a barra se repete.
-    var antesDaSeta: CGFloat = 0
-    // O elemento de acessibilidade guardado com o ícone à mostra. Continua valendo depois que ele some
-    // da barra, e apertá-lo abre o menu sem o ícone voltar para a barra.
-    var elemento: AXUIElement?
-
-    var icone: NSImage {
-        NSRunningApplication(processIdentifier: pid)?.icon ?? NSImage(systemSymbolName: "app", accessibilityDescription: nil)!
-    }
+    // Uma foto por tela: na barra da tela que não está em uso, o macOS desenha os ícones mais apagados.
+    var fotos: [String: Foto] = [:]
+    // Da borda esquerda da setinha à do ícone: se não mudou, as fotos servem.
+    var daSeta: CGFloat = 0
 
     func mesmo(_ outro: ItemBarra) -> Bool {
         pid == outro.pid && ordem == outro.ordem && descricao == outro.descricao
@@ -40,7 +41,7 @@ enum Itens {
 
     // Os que ficam à esquerda da setinha, na mesma tela: os que a Cortina esconde. Pergunta o que há
     // em cada ponto da barra, da setinha para a esquerda; perguntar a cada app aberto levava 2 s.
-    static func escondidos(seta: CGRect, tela: CGRect) -> [(AXUIElement, ItemBarra)] {
+    static func escondidos(seta: CGRect, tela: CGRect) -> [ItemBarra] {
         let sistema = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(sistema, 0.1)
         let eu = ProcessInfo.processInfo.processIdentifier
@@ -65,7 +66,7 @@ enum Itens {
             let i = ordem[pid, default: 0]
             ordem[pid] = i + 1
             let nome = NSRunningApplication(processIdentifier: pid)?.localizedName ?? ""
-            return (el, ItemBarra(pid: pid, nome: nome, descricao: valor(el, kAXDescriptionAttribute) as? String ?? "", ordem: i, quadro: q, elemento: el))
+            return ItemBarra(pid: pid, nome: nome, descricao: valor(el, kAXDescriptionAttribute) as? String ?? "", ordem: i, quadro: q)
         }
     }
 
@@ -79,20 +80,29 @@ enum Itens {
         return nil
     }
 
-    // Uma foto só da faixa toda e um recorte por ícone, sem o fundo da barra.
-    // `barra`: a faixa da barra de menu naquela tela; o quadro de alguns ícones passa dela.
-    // Devolve também se a barra estava escura, para a faixa combinar com ela.
     // A tela num retângulo, em pontos com a origem no topo, como a acessibilidade usa.
     static func foto(de r: CGRect) async -> CGImage? {
         guard podeFotografar else { return nil }
         return try? await SCScreenshotManager.captureImage(in: r)
     }
 
-    static func fotografar(_ itens: [ItemBarra], barra: CGRect) async -> ([ItemBarra], Bool?) {
-        guard let primeiro = itens.first, podeFotografar else { return (itens, nil) }
+    // Onde acabam os menus do app da frente (Arquivo, Editar...), em x, na barra da tela em uso.
+    static func fimDosMenus() -> CGFloat? {
+        guard podeLer, let app = NSWorkspace.shared.frontmostApplication else { return nil }
+        let el = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(el, 0.1)
+        guard let barra = elemento(el, kAXMenuBarAttribute), let filhos = valor(barra, kAXChildrenAttribute) as? [AXUIElement] else { return nil }
+        return filhos.compactMap(quadro).filter { $0.width > 0 }.map(\.maxX).max()
+    }
+
+    // Uma foto só da faixa toda e um recorte por ícone, sem o fundo da barra, com o quadro do recorte.
+    // `barra`: a faixa da barra de menu naquela tela; o quadro de alguns ícones passa dela.
+    static func fotografar(_ quadros: [CGRect], barra: CGRect) async -> [(NSImage, CGRect)?] {
+        let nada = [(NSImage, CGRect)?](repeating: nil, count: quadros.count)
+        guard let primeiro = quadros.first, podeFotografar else { return nada }
         // Folga dos lados: a pílula de alguns ícones do sistema passa do quadro que o macOS informa.
-        let uniao = itens.dropFirst().reduce(primeiro.quadro) { $0.union($1.quadro) }.insetBy(dx: -12, dy: 0).intersection(barra)
-        guard !uniao.isEmpty, let foto = try? await SCScreenshotManager.captureImage(in: uniao) else { return (itens, nil) }
+        let uniao = quadros.dropFirst().reduce(primeiro) { $0.union($1) }.insetBy(dx: -12, dy: 0).intersection(barra)
+        guard !uniao.isEmpty, let foto = try? await SCScreenshotManager.captureImage(in: uniao) else { return nada }
         let escala = CGFloat(foto.width) / uniao.width
         let fundo = corDoFundo(foto)
         let (px, w, _) = pixels(foto)
@@ -102,11 +112,9 @@ enum Itens {
             for y in y0..<y1 where (0..<3).contains(where: { abs(Int(px[(y * w + x) * 4 + $0]) - fundo[$0]) > 40 }) { fora += 1 }
             return fora * 5 < (y1 - y0)
         }
-        let escuro = Double(fundo[0] * 299 + fundo[1] * 587 + fundo[2] * 114) / 1000 < 128
-        return (itens.map { item in
-            var i = item
-            let q = i.quadro.intersection(uniao)
-            guard !q.isEmpty else { return i }
+        return quadros.map { quadro -> (NSImage, CGRect)? in
+            let q = quadro.intersection(uniao)
+            guard !q.isEmpty else { return nil }
             var r = CGRect(x: (q.minX - uniao.minX) * escala, y: (q.minY - uniao.minY) * escala,
                            width: q.width * escala, height: q.height * escala).integral
             let y0 = Int(r.minY), y1 = min(Int(r.maxY), foto.height)
@@ -115,9 +123,10 @@ enum Itens {
             for _ in 0..<limite where !ehBarra(esq, y0, y1) { esq -= 1 }
             for _ in 0..<limite where !ehBarra(dir, y0, y1) { dir += 1 }
             r = CGRect(x: CGFloat(max(0, esq - 1)), y: r.minY, width: CGFloat(min(w, dir + 2) - max(0, esq - 1)), height: r.height)
-            if let c = foto.cropping(to: r) { i.imagem = semFundo(c, escala: escala, fundoDaBarra: fundo) }
-            return i
-        }, escuro)
+            guard let c = foto.cropping(to: r) else { return nil }
+            return (semFundo(c, escala: escala, fundoDaBarra: fundo),
+                    CGRect(x: uniao.minX + r.minX / escala, y: uniao.minY + r.minY / escala, width: r.width / escala, height: r.height / escala))
+        }
     }
 
     // A cor mais comum na faixa toda é a da barra: os ícones ocupam bem menos que ela.
@@ -135,44 +144,6 @@ enum Itens {
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
         return (px, w, h)
-    }
-
-    // O ícone do app do alvo que está agora neste ponto da barra, se estiver.
-    static func noPonto(_ p: CGPoint, de alvo: ItemBarra) -> (AXUIElement, CGRect)? {
-        let sistema = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(sistema, 0.1)
-        var v: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(sistema, Float(p.x), Float(p.y), &v) == .success, let el = v.flatMap(itemDaBarra), let q = quadro(el) else { return nil }
-        var pid: pid_t = 0
-        AXUIElementGetPid(el, &pid)
-        guard pid == alvo.pid, (valor(el, kAXDescriptionAttribute) as? String ?? "") == alvo.descricao else { return nil }
-        return (el, q)
-    }
-
-    // Procura em toda a barra, para quando o ícone mudou de lugar.
-    static func elemento(de alvo: ItemBarra, seta: CGRect, tela: CGRect) -> AXUIElement? {
-        let lista = escondidos(seta: seta, tela: tela)
-        return (lista.first { $0.1.mesmo(alvo) } ?? lista.first { $0.1.pid == alvo.pid && $0.1.descricao == alvo.descricao })?.0
-    }
-
-    @discardableResult
-    static func apertar(_ el: AXUIElement) -> Bool {
-        AXUIElementPerformAction(el, kAXPressAction as CFString) == .success
-    }
-
-    // Um clique de mouse de verdade no ícone. O "apertar" da acessibilidade nem sempre faz o mesmo:
-    // o Google Drive, por exemplo, abre a janela grande em vez do menu. O ponteiro volta ao lugar.
-    // Com o movimento antes e uma pausa entre apertar e soltar: clique instantâneo a barra ignora.
-    static func clicar(em p: CGPoint) {
-        let antes = CGEvent(source: nil)?.location
-        let fonte = CGEventSource(stateID: .hidSystemState)
-        DispatchQueue.global(qos: .userInteractive).async {
-            for (tipo, pausa) in [(CGEventType.mouseMoved, 40_000), (.leftMouseDown, 70_000), (.leftMouseUp, 120_000)] {
-                CGEvent(mouseEventSource: fonte, mouseType: tipo, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
-                usleep(useconds_t(pausa))
-            }
-            if let antes { CGWarpMouseCursorPosition(antes) }
-        }
     }
 
     // MARK: Acessibilidade
