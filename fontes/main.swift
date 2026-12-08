@@ -22,6 +22,8 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var abriuPassando = Date.distantPast
     private var ultimoClique = Date.distantPast
     private var resgate = Date.distantPast
+    private var versaoNova: String?
+    private var consulta: Timer?
     private var sumida = false
     private lazy var tampa: NSPanel = {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -93,7 +95,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             registrar("fecha a outra Cortina, \(outra.processIdentifier)")
             outra.terminate()
         }
-        prefs.register(defaults: ["segundos": 10, "passarMouse": true])
+        prefs.register(defaults: ["segundos": 10, "passarMouse": true, "avisarVersao": true])
         // A faixa embaixo da barra (1.1 e 1.2) saiu.
         prefs.removeObject(forKey: "faixa")
         barra = Barra()
@@ -124,6 +126,9 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.vigiar() }
         }
         ronda = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.vigiar() }
+        // Versão nova no GitHub: meio minuto depois de abrir e uma vez por dia.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.procurarVersao() }
+        consulta = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { [weak self] _ in self?.procurarVersao() }
         // O macOS leva um instante para colocar os itens na barra. Antes de esconder, a foto deles.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.fechar() }
     }
@@ -591,6 +596,10 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func abrirMenu() {
         let m = NSMenu()
         m.delegate = self
+        if let v = versaoNova {
+            m.addItem(item(texto("Atualizar para a versão \(v)…", "Update to version \(v)…"), #selector(atualizar), false))
+            m.addItem(.separator())
+        }
         let dica = m.addItem(withTitle: texto("Segure ⌘ e arraste: à esquerda da setinha, esconde", "Hold ⌘ and drag icons left of the arrow to hide them"), action: nil, keyEquivalent: "")
         dica.isEnabled = false
         m.addItem(.separator())
@@ -619,6 +628,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         m.addItem(item(texto("Abrir ao passar o mouse", "Show on hover"), #selector(alternarMouse), prefs.bool(forKey: "passarMouse")))
         m.addItem(item(texto("Abrir junto com o Mac", "Open at login"), #selector(alternarInicio), SMAppService.mainApp.status == .enabled))
+        m.addItem(item(texto("Avisar de versão nova", "Check for updates"), #selector(alternarVersao), prefs.bool(forKey: "avisarVersao")))
         m.addItem(.separator())
         m.addItem(withTitle: texto("Sair da Cortina", "Quit Cortina"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         barra.seta.menu = m
@@ -676,6 +686,64 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSAlert(error: error).runModal()
         }
     }
+}
+
+extension Cortina {
+    fileprivate func procurarVersao() {
+        guard prefs.bool(forKey: "avisarVersao") else { return }
+        Versao.consultar { [weak self] nova in
+            registrar("versão mais nova no GitHub: \(nova ?? "nenhuma") (esta é a \(Versao.atual))")
+            self?.versaoNova = nova
+        }
+    }
+
+    @objc fileprivate func alternarVersao() {
+        let liga = !prefs.bool(forKey: "avisarVersao")
+        prefs.set(liga, forKey: "avisarVersao")
+        if liga { procurarVersao() } else { versaoNova = nil }
+    }
+
+    // Sem o clone (baixada em .zip, ou pasta apagada), abre a página no GitHub.
+    @objc fileprivate func atualizar() {
+        guard let pasta = Versao.fonte else {
+            NSWorkspace.shared.open(Versao.pagina)
+            return
+        }
+        registrar("atualiza a partir de \(pasta.path)")
+        do {
+            try Versao.atualizar(pasta) { [weak self] fim in self?.avisarFalha(fim) }
+        } catch {
+            avisarFalha(error.localizedDescription)
+        }
+    }
+
+    private func avisarFalha(_ fim: String) {
+        NSApp.activate()
+        let a = NSAlert()
+        a.messageText = texto("Não deu para atualizar a Cortina", "Couldn't update Cortina")
+        a.informativeText = fim + "\n\n" + texto("Registro completo em ~/Library/Logs/Cortina-atualizar.log.", "Full log in ~/Library/Logs/Cortina-atualizar.log.")
+        a.addButton(withTitle: texto("Abrir no GitHub", "Open on GitHub"))
+        a.addButton(withTitle: "OK")
+        if a.runModal() == .alertFirstButtonReturn { NSWorkspace.shared.open(Versao.pagina) }
+    }
+}
+
+// Cortina --atualizar [pasta do clone]: o mesmo que o item do menu, pelo Terminal. Se der certo, o instalar.sh
+// fecha também este processo.
+if let i = CommandLine.arguments.firstIndex(of: "--atualizar") {
+    let dada = CommandLine.arguments.dropFirst(i + 1).first.map { URL(fileURLWithPath: $0) }
+    guard let pasta = dada ?? Versao.fonte else {
+        print("Sem o clone de onde a Cortina foi instalada. Baixe de novo: \(Versao.pagina)")
+        exit(1)
+    }
+    do {
+        try Versao.atualizar(pasta) { fim in print(fim); exit(1) }
+    } catch {
+        print(error.localizedDescription)
+        exit(1)
+    }
+    print("Atualizando a partir de \(pasta.path). Registro em \(Versao.registro.path)")
+    RunLoop.main.run()
 }
 
 // Só o próprio app pode se registrar para abrir com o Mac: Cortina --abrir-com-mac
