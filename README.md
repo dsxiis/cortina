@@ -31,7 +31,7 @@ Icons appearing in place needs two permissions, which Cortina asks for the first
 - **Accessibility**, to find the hidden icons and where the app menus end.
 - **Screen Recording**, to take the pictures of the bar and of each icon. macOS asks you to reopen Cortina after you turn it on.
 
-Without them, Cortina still hides and shows the icons, but they slide in and out as macOS moves them.
+Without them, Cortina still hides and shows the icons, but they slide in and out as macOS moves them. Without Accessibility it also can't see an app's icon that lands next to the arrow while the icons are hidden; it stays visible until you open and close once.
 
 Every picture turns on macOS's screen recording dot next to the clock for a few seconds, and the dot nudges the menu bar icons a few points. So Cortina takes as few as it can: it keeps the picture of the bar and only takes new pictures of the icons when they change.
 

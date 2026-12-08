@@ -7,6 +7,9 @@ struct Foto {
     // Em relação à setinha daquela tela: x a partir da borda esquerda dela. A foto passa um pouco do ícone
     // (a pílula de alguns).
     let lugar: CGRect
+    // Tirada com a barra fechada daquela tela em mãos, para recortar o fundo pixel a pixel. Sem ela, o fundo
+    // sai com uma cor só, e a foto é tirada de novo no primeiro fechar em que ela houver.
+    var limpa = false
 }
 
 // Um ícone da barra de menu de outro app. Só aparece na lista de acessibilidade enquanto está à mostra:
@@ -70,6 +73,24 @@ enum Itens {
         }
     }
 
+    // O ícone de outro app logo à esquerda da setinha, se houver. Com a barra fechada, ali só pode estar um
+    // espaçador: um ícone ali está à mostra. Pergunta só alguns pontos, para poder conferir a toda hora.
+    static func encostado(naEsquerdaDe seta: CGRect) -> String? {
+        guard podeLer else { return nil }
+        let sistema = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sistema, 0.1)
+        let eu = ProcessInfo.processInfo.processIdentifier
+        for dx in stride(from: CGFloat(3), through: 27, by: 6) {
+            var v: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(sistema, Float(seta.minX - dx), Float(seta.midY), &v) == .success,
+                  let el = v.flatMap(itemDaBarra), (valor(el, kAXSubroleAttribute) as? String) == "AXMenuExtra" else { continue }
+            var pid: pid_t = 0
+            AXUIElementGetPid(el, &pid)
+            if pid != eu { return NSRunningApplication(processIdentifier: pid)?.localizedName ?? "pid \(pid)" }
+        }
+        return nil
+    }
+
     private static func itemDaBarra(_ el: AXUIElement) -> AXUIElement? {
         var atual: AXUIElement? = el
         for _ in 0..<4 {
@@ -97,8 +118,11 @@ enum Itens {
 
     // Uma foto só da faixa toda e um recorte por ícone, sem o fundo da barra, com o quadro do recorte.
     // `barra`: a faixa da barra de menu naquela tela; o quadro de alguns ícones passa dela.
-    static func fotografar(_ quadros: [CGRect], barra: CGRect) async -> [(NSImage, CGRect)?] {
-        let nada = [(NSImage, CGRect)?](repeating: nil, count: quadros.count)
+    // `atras`: a barra fechada desta tela (foto, faixa e onde acabavam os menus, em pontos com a origem no topo).
+    // Com ela, o fundo de cada ícone sai pixel a pixel: o papel de parede passa por trás da barra translúcida,
+    // e um risco dele atrás de um ícone, com uma cor só de fundo, ficava na foto e não batia com outra tela.
+    static func fotografar(_ quadros: [CGRect], barra: CGRect, atras: (foto: CGImage, faixa: CGRect, muro: CGFloat)? = nil) async -> [(NSImage, CGRect, Bool)?] {
+        let nada = [(NSImage, CGRect, Bool)?](repeating: nil, count: quadros.count)
         guard let primeiro = quadros.first, podeFotografar else { return nada }
         // Folga dos lados: a pílula de alguns ícones do sistema passa do quadro que o macOS informa.
         let uniao = quadros.dropFirst().reduce(primeiro) { $0.union($1) }.insetBy(dx: -12, dy: 0).intersection(barra)
@@ -112,7 +136,7 @@ enum Itens {
             for y in y0..<y1 where (0..<3).contains(where: { abs(Int(px[(y * w + x) * 4 + $0]) - fundo[$0]) > 40 }) { fora += 1 }
             return fora * 5 < (y1 - y0)
         }
-        return quadros.map { quadro -> (NSImage, CGRect)? in
+        return quadros.map { quadro -> (NSImage, CGRect, Bool)? in
             let q = quadro.intersection(uniao)
             guard !q.isEmpty else { return nil }
             var r = CGRect(x: (q.minX - uniao.minX) * escala, y: (q.minY - uniao.minY) * escala,
@@ -124,9 +148,23 @@ enum Itens {
             for _ in 0..<limite where !ehBarra(dir, y0, y1) { dir += 1 }
             r = CGRect(x: CGFloat(max(0, esq - 1)), y: r.minY, width: CGFloat(min(w, dir + 2) - max(0, esq - 1)), height: r.height)
             guard let c = foto.cropping(to: r) else { return nil }
-            return (semFundo(c, escala: escala, fundoDaBarra: fundo),
-                    CGRect(x: uniao.minX + r.minX / escala, y: uniao.minY + r.minY / escala, width: r.width / escala, height: r.height / escala))
+            let lugar = CGRect(x: uniao.minX + r.minX / escala, y: uniao.minY + r.minY / escala, width: r.width / escala, height: r.height / escala)
+            // Com a barra fechada em mãos, a foto conta como limpa mesmo se este ícone caiu fora dela: outra foto
+            // não sairia melhor.
+            let trecho = atras.flatMap { recorte($0, lugar, escala: escala, w: c.width, h: c.height) }
+            return (semFundo(c, escala: escala, fundoDaBarra: fundo, atras: trecho), lugar, atras != nil)
         }
+    }
+
+    // O mesmo trecho na barra fechada, do mesmo tamanho em pixels. Nada se ele sai da foto ou cai onde
+    // havia menus quando ela foi tirada.
+    private static func recorte(_ a: (foto: CGImage, faixa: CGRect, muro: CGFloat), _ lugar: CGRect, escala: CGFloat, w: Int, h: Int) -> [UInt8]? {
+        let e = CGFloat(a.foto.width) / a.faixa.width
+        guard abs(e - escala) < 0.01, lugar.minX >= a.muro + 2 else { return nil }
+        let x = Int(((lugar.minX - a.faixa.minX) * e).rounded()), y = Int(((lugar.minY - a.faixa.minY) * e).rounded())
+        guard x >= 0, y >= 0, x + w <= a.foto.width, y + h <= a.foto.height,
+              let c = a.foto.cropping(to: CGRect(x: x, y: y, width: w, height: h)), c.width == w, c.height == h else { return nil }
+        return pixels(c).0
     }
 
     // A cor mais comum na faixa toda é a da barra: os ícones ocupam bem menos que ela.
@@ -171,8 +209,9 @@ enum Itens {
 
     // A barra é translúcida: o fundo atrás de cada ícone é a cor das bordas do recorte. O que se afasta
     // dessa cor é o desenho, e quanto mais se afasta, mais opaco.
-    private static func semFundo(_ img: CGImage, escala: CGFloat, fundoDaBarra: [Int]) -> NSImage {
+    private static func semFundo(_ img: CGImage, escala: CGFloat, fundoDaBarra: [Int], atras: [UInt8]? = nil) -> NSImage {
         var (px, w, h) = pixels(img)
+        if let atras { return semFundo(&px, w, h, escala: escala, atras: atras, barra: fundoDaBarra) }
         // O fundo muda um pouco ao longo da barra: vale o das bordas do recorte, mas só onde ela parece barra.
         // Num ícone em pílula colorida, a borda é a pílula, e aí fica a cor da barra toda.
         var borda: [[Int]] = [[], [], []]
@@ -194,9 +233,52 @@ enum Itens {
             }
             px[i * 4 + 3] = UInt8(a * 255)
         }
+        return imagem(&px, w, h, escala: escala)
+    }
+
+    // Com a barra fechada por trás: o fundo de cada pixel é o dela. A barra em uso e a outra mudam um pouco
+    // de tom, então antes acerta o tom pelas bordas do recorte, onde não há ícone.
+    // Onde o pixel é igual ao fundo, é fundo (o risco do papel de parede some do ícone). Onde não é, a distância
+    // até o fundo dele engana: uma pílula roxa sobre um risco azul parece meio transparente e, em outra tela,
+    // ficava com uma faixa escura. Ali vale também a distância até a cor da barra (`barra`), a mais opaca das duas.
+    private static func semFundo(_ px: inout [UInt8], _ w: Int, _ h: Int, escala: CGFloat, atras: [UInt8], barra: [Int]) -> NSImage {
+        var dif: [[Int]] = [[], [], []]
+        for y in 0..<h { for x in [0, 1, w - 2, w - 1] where x >= 0 && x < w {
+            let i = (y * w + x) * 4
+            let d = (0..<3).map { Int(px[i + $0]) - Int(atras[i + $0]) }
+            if d.allSatisfy({ abs($0) < 40 }) { for c in 0..<3 { dif[c].append(d[c]) } }
+        } }
+        let tom = dif[0].count >= h ? dif.map { $0.sorted()[$0.count / 2] } : [0, 0, 0]
+        let fundo = { (i: Int, c: Int) in Double(max(0, min(255, Int(atras[i + c]) + tom[c]))) }
+        func distancias(_ i: Int) -> (Double, Double) {
+            var p = 0.0, u = 0.0
+            for c in 0..<3 {
+                p = max(p, abs(Double(px[i + c]) - fundo(i, c)))
+                u = max(u, abs(Double(px[i + c]) - Double(barra[c])))
+            }
+            return (p, u)
+        }
+        var maior = (0.0, 0.0)
+        for i in stride(from: 0, to: w * h * 4, by: 4) {
+            let d = distancias(i)
+            maior = (max(maior.0, d.0), max(maior.1, d.1))
+        }
+        let cheio = (min(230, max(100, maior.0)) * 0.9, min(230, max(100, maior.1)) * 0.9)
+        for i in stride(from: 0, to: w * h * 4, by: 4) {
+            let (dp, du) = distancias(i)
+            let ap = min(1, dp / cheio.0), au = min(1, du / cheio.1)
+            // Até 10 de diferença é fundo; de 30 para cima, desenho.
+            let peso = min(1, max(0, (dp - 10) / 20))
+            let a = ap + (max(ap, au) - ap) * peso
+            for c in 0..<3 { px[i + c] = UInt8(max(0, min(255, a > 0 ? Double(px[i + c]) - fundo(i, c) * (1 - a) : 0))) }
+            px[i + 3] = UInt8(a * 255)
+        }
+        return imagem(&px, w, h, escala: escala)
+    }
+
+    private static func imagem(_ px: inout [UInt8], _ w: Int, _ h: Int, escala: CGFloat) -> NSImage {
         let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        let saida = ctx.makeImage()!
-        return NSImage(cgImage: saida, size: NSSize(width: CGFloat(w) / escala, height: CGFloat(h) / escala))
+        return NSImage(cgImage: ctx.makeImage()!, size: NSSize(width: CGFloat(w) / escala, height: CGFloat(h) / escala))
     }
 }

@@ -1,0 +1,31 @@
+# Ferramentas de teste
+
+Para conferir a Cortina na barra de verdade, com o mouse de verdade. Nada aqui entra no app.
+
+## Compilar
+
+```sh
+cd testes
+swiftc -O clique.swift -o clique -target $(uname -m)-apple-macos26
+swiftc -O varre.swift -o varre -target $(uname -m)-apple-macos26
+mkdir -p Sonda.app/Contents/MacOS && cp sonda/Info.plist Sonda.app/Contents/
+swiftc -O sonda/main.swift -o Sonda.app/Contents/MacOS/Sonda -target $(uname -m)-apple-macos26 && codesign -s - -f Sonda.app
+```
+
+Sem o `-target`, o app sai para um macOS mais novo e não abre.
+
+## O que cada uma faz
+
+- `com-log.sh ARQUIVO`: fecha a Cortina e a reabre com o registro ligado (`CORTINA_LOG=1`), como depois de reiniciar o Mac. Cada linha do registro começa com os segundos do relógio.
+- `clique X Y [mover|direito|arrastar X1]`: clique de verdade, em pontos globais com a origem no canto de cima da tela principal. Depois de clicar na setinha, rode `clique X Y mover` longe da barra: com o mouse em cima, ela não fecha sozinha (e, com "abrir ao passar o mouse", abre).
+  - Para fechar um menu aberto, use Esc (`osascript -e 'tell application "System Events" to key code 53'`), não um clique: se o menu não abriu, o clique cai na janela de quem estiver ali.
+  - "Passar o mouse" só abre com vários `mover` seguidos chegando à setinha; um pulo direto não conta.
+- `varre X0 X1 Y`: lista os itens da barra entre X0 e X1 pela acessibilidade.
+- `grava.sh X,Y,L,A SEGUNDOS PASTA`: fotos da faixa a cada 50 ms com `screencapture -x`, que não acende o aviso roxo de gravação. `folha.py PASTA SAIDA.png` empilha as fotos pela hora de escrita, com o tempo ao lado. Pela ordem de lançamento elas saem trocadas e parece que pisca.
+- `Sonda.app`: `open -n Sonda.app --args NOME SEMENTE [SEGUNDOS]` cria um ícone "T" com essa posição pedida ao macOS, diz onde ele caiu e sai depois de SEGUNDOS. Serve para ver onde um app novo aparece com a barra fechada (uma semente entre a da setinha e a dos espaçadores cai no vão, à mostra) e para testar o conserto da Cortina. Use um NOME novo a cada vez: o macOS só respeita a semente na primeira vez que vê o nome.
+
+## Cuidados
+
+- Nunca clique para abrir e fechar a barra em menos de 1 s, nem arraste a setinha com ⌘ sem ter como pôr de volta: a barra é a de uso diário.
+- No fim, confira com uma foto que a barra ficou fechada e a setinha no lugar.
+- Medidas da ordem dos ícones: `~/Library/Group Containers/com.apple.MenuBar/Library/Preferences/com.apple.MenuBar.plist`, chave `TrailingItemPreferredPositions` (maior = mais à esquerda; o relógio é 0). O terminal lê; a Cortina não pode (o macOS nega sem perguntar).
