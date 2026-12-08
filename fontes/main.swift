@@ -20,6 +20,8 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var passagem: Timer?
     private var ronda: Timer?
     private var abriuPassando = Date.distantPast
+    private var ultimoClique = Date.distantPast
+    private var resgate = Date.distantPast
     private var sumida = false
     private lazy var tampa: NSPanel = {
         let p = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -80,7 +82,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var desde = Date()
     // Cada abrir ou fechar ganha um número; o que ainda estava esperando de um anterior desiste.
     private var rodada = 0
-    // Clique no meio de abrir ou fechar: vale quando ele acabar.
+    // Clique para abrir de novo no meio de um fechar: vale quando ele acabar.
     private var pedido = false
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -103,7 +105,8 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         desenhar()
         NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.mouseAndou() }
         // O clique pode ter trocado a tela ativa, e o vão muda com ela.
-        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] _ in
+        NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] e in
+            self?.talvezEngolido(e)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.tampar() }
         }
         if !Itens.podeLer { Itens.pedirLeitura() }
@@ -165,8 +168,32 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Setinha
 
     @objc private func clicou() {
+        ultimoClique = Date()
         let e = NSApp.currentEvent
         if e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true { return abrirMenu() }
+        // O mesmo clique, chegando atrasado depois de já valer pelo monitor global.
+        guard Date().timeIntervalSince(resgate) > 0.7 else { return }
+        tratarClique()
+    }
+
+    // Às vezes, depois de um clique no meio da abertura, o macOS 27 deixa a setinha com o fundo cinza de
+    // "apertada", e o clique seguinte não chega ao app: o macOS só apaga o cinza. O app não consegue apagá-lo
+    // (`highlight(false)` não muda nada), mas esse clique ainda passa pelo monitor global. Se, logo depois
+    // de soltar o botão em cima da setinha, nenhum clique chegou pelo caminho normal, vale este.
+    private func talvezEngolido(_ e: NSEvent) {
+        guard e.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+              barra.seta.button?.window?.frame.contains(e.locationInWindow) == true else { return }
+        let solto = Date()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self, self.ultimoClique < solto.addingTimeInterval(-0.5) else { return }
+            registrar("clique engolido pelo macOS")
+            self.ultimoClique = Date()
+            self.resgate = Date()
+            self.tratarClique()
+        }
+    }
+
+    private func tratarClique() {
         // Passar o mouse acabou de abrir: este clique queria abrir, não fechar.
         let acabouDeAbrir = Date().timeIntervalSince(abriuPassando) < 0.7
         registrar("clicou: \(fase)")
@@ -177,12 +204,15 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard !acabouDeAbrir else { return }
             barra.liberar()
             fechar()
-        // No meio do caminho, cada clique troca o que fazer quando ele acabar: dois cliques se anulam.
+        // No meio do caminho, o clique vale pelo que se vê. Abrindo, os ícones já estão à vista: fecha já, sem
+        // esperar a abertura acabar. Antes, o fechar esperava até 1,2 s, quem não via resposta clicava de novo,
+        // e o segundo clique anulava o primeiro. Dentro do tempo de clique duplo do Mac, é o mesmo gesto.
         case .abrindo:
-            if !acabouDeAbrir { pedido.toggle() }
+            if !acabouDeAbrir, Date().timeIntervalSince(desde) > max(0.4, NSEvent.doubleClickInterval) { fecharNoMeio() }
+        // Fechando (cerca de 1 s), o clique é o mesmo pedido repetido por quem ainda não viu a barra fechar: virava
+        // "abre de novo", e ela fechava e reabria sozinha. Só se o fechar demorar (procurando lugar), vale como abrir.
         case .fechando:
-            // Logo no começo, é o mesmo gesto que fechou (o fechar sozinho e o clique juntos).
-            if Date().timeIntervalSince(desde) > 0.4 { pedido.toggle() }
+            if Date().timeIntervalSince(desde) > 1.5 { pedido = true }
         }
     }
 
@@ -371,6 +401,22 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.depois(Palco.tempoRearrumando, rodada: r, pronto)
             }
         }
+    }
+
+    // Clique com a barra ainda abrindo: os ícones já apareceram, então fecha agora, com as fotos que já estão
+    // em mãos (nada mudou desde que abriu). A conferência da abertura, ainda por vir, desiste pela rodada.
+    private func fecharNoMeio() {
+        rodada += 1
+        let r = rodada
+        pedido = false
+        fase = .fechando
+        relogio?.invalidate()
+        // A barra nem começou a abrir (ainda fotografando o fundo): volta como estava.
+        guard !barra.escondido else {
+            palco.tirar(devagar: false)
+            return chegou(.fechada, r)
+        }
+        fecharComPalco(r)
     }
 
     // Fecha com o fundo da barra por cima e os ícones nele, que encolhem e somem no lugar enquanto o macOS os
