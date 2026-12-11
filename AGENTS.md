@@ -37,6 +37,7 @@ App de barra de menu para o macOS 27 que esconde ícones (substitui o Hidden Bar
 - `pkill` e `pgrep` do macOS pulam os processos pais de quem os chama. Por isso o `instalar.sh` usa `-a`.
 - A setinha muda de lugar quando entra ícone à direita dela. Em teste, calcule o x pela linha `setinha A-B` do registro, nunca um x fixo.
 - Para fechar um menu aberto num teste, use Esc, nunca um clique fora.
+- Com "Abrir com o Mac e manter aberta" ligado, um agente do launchd (`~/Library/LaunchAgents/local.cortina.sempre.plist`) reabre a Cortina se ela cair, e uma aberta à mão sai para dar lugar à dele. O `testes/com-log.sh` tira o agente do ar durante o teste; o `./instalar.sh` do clone principal o religa.
 
 ## Estilo
 
