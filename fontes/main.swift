@@ -213,7 +213,16 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // esperar a abertura acabar. Antes, o fechar esperava até 1,2 s, quem não via resposta clicava de novo,
         // e o segundo clique anulava o primeiro. Dentro do tempo de clique duplo do Mac, é o mesmo gesto.
         case .abrindo:
-            if !acabouDeAbrir, Date().timeIntervalSince(desde) > max(0.4, NSEvent.doubleClickInterval) { fecharNoMeio() }
+            guard !acabouDeAbrir, Date().timeIntervalSince(desde) > max(0.4, NSEvent.doubleClickInterval) else { return }
+            // Fechar agora, ainda dentro do clique, cria os espaçadores e troca as fotos enquanto o macOS solta a
+            // setinha, e às vezes ela fica com o fundo cinza de "apertada". Um instante depois, o clique já acabou.
+            let r = rodada
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, self.rodada == r else { return }
+                if self.fase == .abrindo { self.fecharNoMeio() }
+                // A abertura acabou nesse instante: o clique ainda queria fechar.
+                else if self.fase == .aberta { self.barra.liberar(); self.fechar() }
+            }
         // Fechando (cerca de 1 s), o clique é o mesmo pedido repetido por quem ainda não viu a barra fechar: virava
         // "abre de novo", e ela fechava e reabria sozinha. Só se o fechar demorar (procurando lugar), vale como abrir.
         case .fechando:
