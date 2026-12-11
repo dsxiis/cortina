@@ -24,6 +24,11 @@ enum Versao {
 
     static let registro = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Cortina-atualizar.log")
 
+    // A compilação leva meio minuto sem nada na tela, e quem não vê resposta clica de novo. Um segundo
+    // atualizar.sh por cima do primeiro apagava o registro dele e podia esbarrar no git pull em curso.
+    private static var rodando: Process?
+    static var atualizando: Bool { rodando?.isRunning == true }
+
     // "1.10.0" é maior que "1.9.2".
     static func maior(_ a: String, _ b: String) -> Bool {
         let x = a.split(separator: ".").map { Int($0) ?? 0 }, y = b.split(separator: ".").map { Int($0) ?? 0 }
@@ -48,6 +53,7 @@ enum Versao {
     // Roda o `atualizar.sh` do clone, com a saída em ~/Library/Logs. Se der certo, o `instalar.sh` fecha esta
     // Cortina e abre a nova, então `falhou` só é chamado quando algo deu errado, com o fim do registro.
     static func atualizar(_ pasta: URL, falhou: @escaping (String) -> Void) throws {
+        guard !atualizando else { return }
         FileManager.default.createFile(atPath: registro.path, contents: nil)
         let saida = try FileHandle(forWritingTo: registro)
         let p = Process()
@@ -68,5 +74,6 @@ enum Versao {
             DispatchQueue.main.async { falhou(fim) }
         }
         try p.run()
+        rodando = p
     }
 }

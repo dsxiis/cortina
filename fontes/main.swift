@@ -185,9 +185,11 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // "apertada", e o clique seguinte não chega ao app: o macOS só apaga o cinza. O app não consegue apagá-lo
     // (`highlight(false)` não muda nada), mas esse clique ainda passa pelo monitor global. Se, logo depois
     // de soltar o botão em cima da setinha, nenhum clique chegou pelo caminho normal, vale este.
+    // Com o mouse encostado no topo da tela, o y do clique é igual ao topo da setinha: `contains` deixa a
+    // borda de cima de fora, `NSMouseInRect` a inclui.
     private func talvezEngolido(_ e: NSEvent) {
         guard e.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-              barra.seta.button?.window?.frame.contains(e.locationInWindow) == true else { return }
+              let quadro = barra.seta.button?.window?.frame, NSMouseInRect(e.locationInWindow, quadro, false) else { return }
         let solto = Date()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self, self.ultimoClique < solto.addingTimeInterval(-0.5) else { return }
@@ -597,7 +599,12 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let m = NSMenu()
         m.delegate = self
         if let v = versaoNova {
-            m.addItem(item(texto("Atualizar para a versão \(v)…", "Update to version \(v)…"), #selector(atualizar), false))
+            if Versao.atualizando {
+                // Sem ação, o item fica apagado: mostra que o primeiro clique valeu.
+                m.addItem(withTitle: texto("Atualizando para a versão \(v)…", "Updating to version \(v)…"), action: nil, keyEquivalent: "").isEnabled = false
+            } else {
+                m.addItem(item(texto("Atualizar para a versão \(v)…", "Update to version \(v)…"), #selector(atualizar), false))
+            }
             m.addItem(.separator())
         }
         let dica = m.addItem(withTitle: texto("Segure ⌘ e arraste: à esquerda da setinha, esconde", "Hold ⌘ and drag icons left of the arrow to hide them"), action: nil, keyEquivalent: "")
