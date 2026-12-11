@@ -26,6 +26,8 @@ Sem o `-target`, o app sai para um macOS mais novo e não abre.
 
 ## Cuidados
 
+- Teste com clique só com o ok do dono do Mac: ele pode estar usando o computador, e o mouse fica com o teste. Leva curta, e um agente por vez na barra.
+- A setinha muda de lugar quando entra ícone à direita dela (a lua do Foco, por exemplo). Antes de cada clique, calcule o x pela última linha `setinha A-B` do registro: `x = largura da tela - (A + B) / 2`.
 - Nunca clique para abrir e fechar a barra em menos de 1 s, nem arraste a setinha com ⌘ sem ter como pôr de volta: a barra é a de uso diário.
 - No fim, confira com uma foto que a barra ficou fechada e a setinha no lugar.
 - Medidas da ordem dos ícones: `~/Library/Group Containers/com.apple.MenuBar/Library/Preferences/com.apple.MenuBar.plist`, chave `TrailingItemPreferredPositions` (maior = mais à esquerda; o relógio é 0). O terminal lê; a Cortina não pode (o macOS nega sem perguntar).
