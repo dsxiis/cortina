@@ -21,7 +21,7 @@ App de barra de menu para o macOS 27 que esconde ícones (substitui o Hidden Bar
 
 - Cada agente num branch próprio (`agente/<assunto>`), num worktree. Nunca commitar direto na `main`.
 - Terminou: abre um PR para a `main`, em português. No texto: o que muda para quem usa, o que foi testado e como, e o que não foi testado.
-- Quem decide o merge é o dono do repositório. Nenhum agente dá merge sozinho.
+- Quem dá merge é a conversa principal da Cortina, que mantém o projeto, depois de conferir o PR. Nenhum outro agente dá merge.
 - Não suba a versão do `Info.plist` num PR de mudança. Versão nova é um passo à parte, depois do merge: as Cortinas instaladas leem esse número na `main` para avisar de atualização.
 - **A barra de menu é uma só.** Só um agente por vez pode rodar a Cortina, instalar ou clicar na barra. Os outros trabalham só no código e compilam sem instalar.
 - **Teste com clique de verdade só com o ok do dono do Mac**, que pode estar usando o computador. Leva curta, nunca dezenas de cliques seguidos.
