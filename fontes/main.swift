@@ -627,7 +627,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             m.addItem(item(texto("Liberar Gravação de Tela para os ícones aparecerem no lugar…", "Allow Screen Recording so icons appear in place…"), #selector(liberarFoto), false))
         }
         m.addItem(item(texto("Abrir ao passar o mouse", "Show on hover"), #selector(alternarMouse), prefs.bool(forKey: "passarMouse")))
-        m.addItem(item(texto("Abrir junto com o Mac", "Open at login"), #selector(alternarInicio), SMAppService.mainApp.status == .enabled))
+        m.addItem(item(texto("Abrir com o Mac e manter aberta", "Open at login and keep running"), #selector(alternarInicio), Sempre.ligado))
         m.addItem(item(texto("Avisar de versão nova", "Check for updates"), #selector(alternarVersao), prefs.bool(forKey: "avisarVersao")))
         m.addItem(.separator())
         m.addItem(withTitle: texto("Sair da Cortina", "Quit Cortina"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
@@ -679,8 +679,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func alternarInicio() {
         do {
-            if SMAppService.mainApp.status == .enabled { try SMAppService.mainApp.unregister() }
-            else { try SMAppService.mainApp.register() }
+            if Sempre.ligado { try Sempre.desligar() } else { try Sempre.ligar() }
         } catch {
             NSApp.activate()
             NSAlert(error: error).runModal()
@@ -746,11 +745,18 @@ if let i = CommandLine.arguments.firstIndex(of: "--atualizar") {
     RunLoop.main.run()
 }
 
-// Só o próprio app pode se registrar para abrir com o Mac: Cortina --abrir-com-mac
+// Pelo Terminal: Cortina --abrir-com-mac. Liga o agente que abre a Cortina com o Mac e a mantém aberta.
 if CommandLine.arguments.contains("--abrir-com-mac") {
-    do { try SMAppService.mainApp.register() } catch { print(error.localizedDescription) }
-    print(SMAppService.mainApp.status == .enabled ? "ligado" : "desligado")
+    do { try Sempre.ligar() } catch { print(error.localizedDescription) }
+    print(Sempre.ligado ? "ligado" : "desligado")
     exit(0)
+}
+
+// Aberta à mão (Finder, open, instalar.sh) com o agente ligado: quem cuida da Cortina é ele. Chama a dele e sai,
+// para não ficar na barra uma Cortina que ninguém reabre se cair. Quem vem da 1.5.0 passa para o agente aqui.
+if !Sempre.peloAgente {
+    if SMAppService.mainApp.status == .enabled { try? Sempre.ligar() }
+    if Sempre.ligado, Sempre.chamarAgente() { exit(0) }
 }
 
 let app = NSApplication.shared

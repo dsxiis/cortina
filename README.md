@@ -39,6 +39,7 @@ Every picture turns on macOS's screen recording dot next to the clock for a few 
 
 - **Choose what hides:** hold ⌘ and drag icons to the left of the arrow.
 - **Options:** right-click the arrow to change its style (chevron, arrow, dot, line, three dots or invisible), the auto-hide delay, show on hover and open at login.
+- **Always on:** "Open at login and keep running" adds a small launch agent (`~/Library/LaunchAgents/local.cortina.sempre.plist`). It opens Cortina at login and reopens it within seconds if it ever stops on its own. "Quit Cortina" still quits it for good.
 - **Updates:** once a day Cortina reads the version number from this repository. When there is a newer one, the right-click menu shows "Update to version…", which runs `git pull` and `./instalar.sh` in the folder you installed from. Turn it off with "Check for updates" in the same menu. Versions before 1.5.0 don't check: update them once with `git pull && ./instalar.sh`.
 
 ## Limits
@@ -50,7 +51,7 @@ Every picture turns on macOS's screen recording dot next to the clock for a few 
 
 ## Em português
 
-A Cortina esconde os ícones da barra de menu no macOS 27 sem travar o relógio e as notificações. Ao clicar na bolinha, os escondidos aparecem no próprio lugar na barra, sem vir deslizando. Instale com os comandos acima e libere Acessibilidade e Gravação de Tela quando o Mac pedir. Para escolher o que some, segure ⌘ e arraste o ícone para a esquerda da setinha. Quando sai versão nova, o menu do botão direito mostra "Atualizar para a versão…", que baixa e instala sozinho.
+A Cortina esconde os ícones da barra de menu no macOS 27 sem travar o relógio e as notificações. Ao clicar na bolinha, os escondidos aparecem no próprio lugar na barra, sem vir deslizando. Instale com os comandos acima e libere Acessibilidade e Gravação de Tela quando o Mac pedir. Para escolher o que some, segure ⌘ e arraste o ícone para a esquerda da setinha. Quando sai versão nova, o menu do botão direito mostra "Atualizar para a versão…", que baixa e instala sozinho. Com "Abrir com o Mac e manter aberta" ligado, a Cortina abre com o Mac e, se fechar sem ser por "Sair da Cortina", volta sozinha em segundos.
 
 ## Credits
 

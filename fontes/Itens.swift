@@ -103,8 +103,15 @@ enum Itens {
 
     // A tela num retângulo, em pontos com a origem no topo, como a acessibilidade usa.
     static func foto(de r: CGRect) async -> CGImage? {
-        guard podeFotografar else { return nil }
+        guard podeFotografar, temTela else { return nil }
         return try? await SCScreenshotManager.captureImage(in: r)
+    }
+
+    // Com a tela apagada (tampa fechada, descanso de tela), o macOS não lista tela nenhuma, e uma foto pedida
+    // assim derrubava a Cortina, sem aviso: em 08/12 e 09/12 ela caiu 1 s depois de a tela apagar, à noite.
+    private static var temTela: Bool {
+        var n: UInt32 = 0
+        return CGGetActiveDisplayList(0, nil, &n) == .success && n > 0
     }
 
     // Onde acabam os menus do app da frente (Arquivo, Editar...), em x, na barra da tela em uso.
@@ -126,7 +133,7 @@ enum Itens {
         guard let primeiro = quadros.first, podeFotografar else { return nada }
         // Folga dos lados: a pílula de alguns ícones do sistema passa do quadro que o macOS informa.
         let uniao = quadros.dropFirst().reduce(primeiro) { $0.union($1) }.insetBy(dx: -12, dy: 0).intersection(barra)
-        guard !uniao.isEmpty, let foto = try? await SCScreenshotManager.captureImage(in: uniao) else { return nada }
+        guard !uniao.isEmpty, temTela, let foto = try? await SCScreenshotManager.captureImage(in: uniao) else { return nada }
         let escala = CGFloat(foto.width) / uniao.width
         let fundo = corDoFundo(foto)
         let (px, w, _) = pixels(foto)
