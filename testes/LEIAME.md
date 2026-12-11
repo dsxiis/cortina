@@ -22,6 +22,7 @@ Sem o `-target`, o app sai para um macOS mais novo e não abre.
   - "Passar o mouse" só abre com vários `mover` seguidos chegando à setinha; um pulo direto não conta.
 - `varre X0 X1 Y`: lista os itens da barra entre X0 e X1 pela acessibilidade.
 - `grava.sh X,Y,L,A SEGUNDOS PASTA`: fotos da faixa a cada 50 ms com `screencapture -x`, que não acende o aviso roxo de gravação. `folha.py PASTA SAIDA.png` empilha as fotos pela hora de escrita, com o tempo ao lado. Pela ordem de lançamento elas saem trocadas e parece que pisca.
+- `rodadas.sh REGISTRO [N]`: repete o caso em que o macOS deixa a setinha com o fundo cinza preso (clique no meio da abertura, gravando a barra) e confere, rodada a rodada, se o fundo ficou (`cinza.py` olha a foto) e se o clique seguinte abriu e fechou a barra.
 - `Sonda.app`: `open -n Sonda.app --args NOME SEMENTE [SEGUNDOS]` cria um ícone "T" com essa posição pedida ao macOS, diz onde ele caiu e sai depois de SEGUNDOS. Serve para ver onde um app novo aparece com a barra fechada (uma semente entre a da setinha e a dos espaçadores cai no vão, à mostra) e para testar o conserto da Cortina. Use um NOME novo a cada vez: o macOS só respeita a semente na primeira vez que vê o nome.
 
 ## Cuidados
