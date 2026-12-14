@@ -296,7 +296,11 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let q = NSRect(x: inicio, y: banda.minY, width: setaX - inicio, height: banda.height)
             let escala = CGFloat(v.foto.width) / v.banda.width
             let largura = min(q.width, v.banda.maxX - inicio)
-            guard q.width > 0, largura > 0, let fundo = v.foto.cropping(to: CGRect(x: (inicio - v.banda.minX) * escala, y: 0, width: largura * escala, height: CGFloat(v.foto.height))) else { return nil }
+            guard q.width > 0, largura > 0, let recorte = v.foto.cropping(to: CGRect(x: (inicio - v.banda.minX) * escala, y: 0, width: largura * escala, height: CGFloat(v.foto.height))) else { return nil }
+            // A setinha andou para a direita desde a foto (o aviso de gravação empurra a barra, um ícone à direita
+            // saiu): a foto não chega até ela. Esticada até lá, o fundo de tela entortava (14/12); a sobra fica
+            // com a última coluna da foto, e o resto continua no lugar.
+            let fundo = largura < q.width ? Self.comBorda(recorte, largura: Int((q.width * escala).rounded())) ?? recorte : recorte
             var c = Palco.Cena(quadro: q, fundo: fundo)
             c.setaX = setaX
             c.icones = lista.enumerated().compactMap { n, i in
@@ -306,6 +310,17 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cenas.append(c)
         }
         return cenas
+    }
+
+    private static func comBorda(_ img: CGImage, largura w: Int) -> CGImage? {
+        guard w > img.width, let borda = img.cropping(to: CGRect(x: img.width - 1, y: 0, width: 1, height: img.height)),
+              let ctx = CGContext(data: nil, width: w, height: img.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: img.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let h = CGFloat(img.height)
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: CGFloat(img.width), height: h))
+        ctx.draw(borda, in: CGRect(x: CGFloat(img.width), y: 0, width: CGFloat(w - img.width), height: h))
+        return ctx.makeImage()
     }
 
     // A foto de um ícone para a tela `t`. Se a tela em uso mudou desde a foto, a acesa vai para a que está
