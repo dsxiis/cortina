@@ -14,7 +14,7 @@ App de barra de menu para o macOS 27 que esconde ícones (substitui o Hidden Bar
 - Compilar sem instalar (não mexe no app de ninguém):
   `swiftc -O -swift-version 5 -target $(uname -m)-apple-macosx26.0 fontes/*.swift -o "$(mktemp -d)/Cortina"`
 - Instalar e abrir: `./instalar.sh`. Troca o app que está em uso no Mac: veja as regras abaixo.
-- Registro: `testes/com-log.sh ARQUIVO` reabre a Cortina instalada com `CORTINA_LOG=1`.
+- Registro: `testes/com-log.sh ARQUIVO` reabre a Cortina instalada com `CORTINA_LOG=1`, pelo `open` (rodada direto do shell ela sai com 134) e sem o agente do launchd. Terminou: `testes/com-log.sh fim` devolve o agente.
 - Não há lint nem testes automáticos. Lógica pura (como `Versao.maior`) se testa compilando o arquivo com um `main.swift` de teste numa pasta temporária.
 
 ## Vários agentes ao mesmo tempo
@@ -37,7 +37,7 @@ App de barra de menu para o macOS 27 que esconde ícones (substitui o Hidden Bar
 - `pkill` e `pgrep` do macOS pulam os processos pais de quem os chama. Por isso o `instalar.sh` usa `-a`.
 - A setinha muda de lugar quando entra ícone à direita dela. Em teste, calcule o x pela linha `setinha A-B` do registro, nunca um x fixo.
 - Para fechar um menu aberto num teste, use Esc, nunca um clique fora.
-- Com "Abrir com o Mac e manter aberta" ligado, um agente do launchd (`~/Library/LaunchAgents/local.cortina.sempre.plist`) reabre a Cortina se ela cair, e uma aberta à mão sai para dar lugar à dele. O `testes/com-log.sh` tira o agente do ar durante o teste; o `./instalar.sh` do clone principal o religa.
+- Com "Abrir com o Mac e manter aberta" ligado, um agente do launchd (`~/Library/LaunchAgents/local.cortina.sempre.plist`) reabre a Cortina se ela cair, e uma aberta à mão sai para dar lugar à dele. O `testes/com-log.sh` tira o agente do ar (e o arquivo dele do lugar) durante o teste; `testes/com-log.sh fim` ou o `./instalar.sh` do clone principal o religa.
 
 ## Estilo
 

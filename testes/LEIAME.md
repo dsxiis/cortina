@@ -16,7 +16,7 @@ Sem o `-target`, o app sai para um macOS mais novo e não abre.
 
 ## O que cada uma faz
 
-- `com-log.sh ARQUIVO`: fecha a Cortina e a reabre com o registro ligado (`CORTINA_LOG=1`), como depois de reiniciar o Mac. Cada linha do registro começa com os segundos do relógio.
+- `com-log.sh ARQUIVO`: fecha a Cortina e a reabre com o registro ligado (`CORTINA_LOG=1`), como depois de reiniciar o Mac. Cada linha do registro começa com os segundos do relógio. Abre pelo `open` (pelo shell, a Cortina saía com 134) e tira de lugar o arquivo do agente do launchd durante o teste. `com-log.sh fim` devolve o agente e a Cortina volta a ser a dele.
 - `clique X Y [mover|direito|arrastar X1]`: clique de verdade, em pontos globais com a origem no canto de cima da tela principal. Depois de clicar na setinha, rode `clique X Y mover` longe da barra: com o mouse em cima, ela não fecha sozinha (e, com "abrir ao passar o mouse", abre).
   - Para fechar um menu aberto, use Esc (`osascript -e 'tell application "System Events" to key code 53'`), não um clique: se o menu não abriu, o clique cai na janela de quem estiver ali.
   - "Passar o mouse" só abre com vários `mover` seguidos chegando à setinha; um pulo direto não conta.

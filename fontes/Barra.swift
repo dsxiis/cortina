@@ -21,6 +21,11 @@ final class Barra {
     private(set) var ocupada = false
     // Avisa a cada mudança de `escondido`.
     var aoMudar: (() -> Void)?
+    // Um conserto está procurando lugar, com um ícone à mostra: quem desenha cobre o vão até ele acabar.
+    var cobrir: ((Bool) -> Void)?
+    private var coberto = false {
+        didSet { if coberto != oldValue { cobrir?(coberto) } }
+    }
 
     let seta: NSStatusItem
     private var espacadores: [NSStatusItem] = []
@@ -85,6 +90,7 @@ final class Barra {
         let mudou = escondido
         escondido = false
         rodada += 1
+        coberto = false
         // Mesmo com largura 0, cada um ocupa 16 pt, então só ficam na barra com ela fechada.
         // Tirado ainda largo, o macOS traz os ícones de fora da barra e eles passam do lugar:
         // encolhe antes e só tira depois. Em 0,3 s os ícones já estão quase parados, e o passo
@@ -141,13 +147,16 @@ final class Barra {
         registrar("conserta: \(motivo) | \(retrato)")
         ocupada = true
         rodada += 1
+        coberto = true
         tirarSaindo()
         saindo = espacadores
         // Com a semente dos largos, cairia depois do ícone, como eles. O ícone está entre a setinha e ela:
         // começa no meio do caminho entre a maior semente já vista à direita da setinha e ela. Começar logo
         // abaixo da semente cai à direita várias vezes, e cada vez a setinha pula 16 pt.
         let semente = Barra.semente
-        let inicio = Barra.piso.map { $0 < semente ? ($0 + semente) / 2 : semente - 1 } ?? semente - 1
+        // Um piso que não é menor que a semente é de antes de a setinha mudar de chave: não serve, e fica pior se ficar.
+        if let p = Barra.piso, p >= semente { Barra.piso = nil }
+        let inicio = Barra.piso.map { ($0 + semente) / 2 } ?? semente - 1
         Barra.esquecer(0)
         espacadores = [Barra.novoEspacador(0, semente: inicio)]
         let concluir = { [weak self] in
@@ -159,6 +168,7 @@ final class Barra {
                 self.saindo = []
                 self.pausaAte = Date().addingTimeInterval(30)
                 self.ocupada = false
+                self.coberto = false
                 return registrar("conserto sem lugar | \(self.retrato)")
             }
             self.espacadores[0].length = Barra.larguraFechada
@@ -171,6 +181,11 @@ final class Barra {
             }
             self.ocupada = false
             registrar("consertou | \(self.retrato)")
+            // O ícone ainda anda por baixo da cobertura enquanto o macOS o leva para fora (0,7 s medido ao fechar).
+            let r = self.rodada
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                if let self, self.rodada == r { self.coberto = false }
+            }
         }
         procurar(0, semente: inicio, acima: semente, passo: max(0.5, semente - inicio), recriar: false, concluir)
     }
@@ -179,6 +194,7 @@ final class Barra {
         registrar("refaz os espaçadores: \(motivo) | \(retrato)")
         ocupada = true
         rodada += 1
+        coberto = false
         for e in espacadores + saindo { NSStatusBar.system.removeStatusItem(e) }
         espacadores = []
         saindo = []
@@ -265,6 +281,7 @@ final class Barra {
         registrar("desiste: \(motivo) | \(retrato)")
         pausaAte = Date().addingTimeInterval(30)
         ocupada = false
+        coberto = false
         let mudou = escondido
         escondido = false
         for e in espacadores + saindo { NSStatusBar.system.removeStatusItem(e) }

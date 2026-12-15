@@ -36,6 +36,10 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return p
     }()
     private let palco = Palco()
+    // Só o fundo da barra fechada, sobre o vão enquanto um conserto procura lugar. Separado do `palco`: um clique
+    // no meio do conserto abre a barra, e a abertura troca as fotos do `palco` sem pedir licença.
+    private let cobertura = Palco()
+    private var vigiaDoAgente: VigiaDoAgente?
     // Os ícones escondidos, com a foto e o lugar da última vez em que estiveram na barra, e a tela em que
     // foram lidos (a largura da pílula do Espelhamento muda 2 pt de uma tela para a outra).
     private var itens: [ItemBarra] = []
@@ -100,6 +104,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         prefs.removeObject(forKey: "faixa")
         barra = Barra()
         barra.aoMudar = { [weak self] in self?.mudou() }
+        barra.cobrir = { [weak self] ligar in self?.cobrirVao(ligar) }
         let botao = barra.seta.button!
         botao.target = self
         botao.action = #selector(clicou)
@@ -114,7 +119,8 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if !Itens.podeLer { Itens.pedirLeitura() }
         if !Itens.podeFotografar { Itens.pedirFoto() }
         // Com a barra fechada, um ícone novo pode cair entre a setinha e os espaçadores: confere quando um
-        // app abre ou fecha, o Mac acorda, um monitor entra ou sai, e a cada 2 s (umas poucas perguntas à acessibilidade).
+        // app abre ou fecha, o Mac acorda, um monitor entra ou sai, e quando o MenuBarAgent mexe na janela dele
+        // (é o que ele faz ao entrar um ícone). O timer de 10 s fica de reserva.
         let centro = NSWorkspace.shared.notificationCenter
         for nome in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification, NSWorkspace.didWakeNotification] {
             // O ícone de um app que abre aparece alguns instantes depois dele.
@@ -125,7 +131,12 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.vigiar() }
         }
-        ronda = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.vigiar() }
+        vigiaDoAgente = VigiaDoAgente { [weak self] in self?.vigiar() }
+        ronda = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            self?.vigiaDoAgente?.conferir()
+            self?.vigiar()
+        }
+        vigiaDoAgente?.conferir()
         // Versão nova no GitHub: meio minuto depois de abrir e uma vez por dia.
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.procurarVersao() }
         consulta = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { [weak self] _ in self?.procurarVersao() }
@@ -136,6 +147,15 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func vigiar() {
         guard fase == .fechada else { return }
         barra.vigiar()
+    }
+
+    // O ícone que caiu no vão fica à mostra até o conserto achar lugar para os espaçadores (0,4 a 0,7 s, com
+    // a setinha e o vizinho mexendo). Cobre o trecho com o fundo já guardado, sem foto nova: cada foto acende o
+    // aviso de gravação e empurra os ícones 3,5 pt. Tela sem fundo que sirva fica sem cobertura.
+    private func cobrirVao(_ ligar: Bool) {
+        guard ligar else { return cobertura.tirar(devagar: false) }
+        guard anima, let partes = trechos(), let cenas = cenas(partes, muros: muros(), lista: [], parcial: true), !cenas.isEmpty else { return }
+        cobertura.mostrar(cenas, entrando: false)
     }
 
     // Chegou a um estado parado: o fechar sozinho só conta com ela aberta, e o clique do meio do caminho vale agora.
@@ -286,17 +306,21 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var comFoto: [ItemBarra] { itens.filter { !$0.fotos.isEmpty } }
 
     // A cena de cada tela: do fim dos menus até a setinha, o fundo guardado, e os ícones no lugar deles.
-    private func cenas(_ partes: [(tela: NSScreen, quadro: NSRect, setaX: CGFloat)], muros: [String: CGFloat], lista: [ItemBarra]) -> [Palco.Cena]? {
+    // `parcial`: pula a tela sem fundo que sirva, em vez de desistir de todas.
+    private func cenas(_ partes: [(tela: NSScreen, quadro: NSRect, setaX: CGFloat)], muros: [String: CGFloat], lista: [ItemBarra], parcial: Bool = false) -> [Palco.Cena]? {
         let ativa = barra.seta.button?.window?.screen.map(chave)
         var cenas: [Palco.Cena] = []
         for (t, banda, setaX) in partes {
             let muro = muros[chave(t)] ?? banda.minX
-            guard let v = vaziaQueServe(t, banda: banda, muro: muro) else { return nil }
+            guard let v = vaziaQueServe(t, banda: banda, muro: muro) else { if parcial { continue }; return nil }
             let inicio = max(banda.minX, muro - 4)
             let q = NSRect(x: inicio, y: banda.minY, width: setaX - inicio, height: banda.height)
             let escala = CGFloat(v.foto.width) / v.banda.width
             let largura = min(q.width, v.banda.maxX - inicio)
-            guard q.width > 0, largura > 0, let recorte = v.foto.cropping(to: CGRect(x: (inicio - v.banda.minX) * escala, y: 0, width: largura * escala, height: CGFloat(v.foto.height))) else { return nil }
+            guard q.width > 0, largura > 0, let recorte = v.foto.cropping(to: CGRect(x: (inicio - v.banda.minX) * escala, y: 0, width: largura * escala, height: CGFloat(v.foto.height))) else {
+                if parcial { continue }
+                return nil
+            }
             // A setinha andou para a direita desde a foto (o aviso de gravação empurra a barra, um ícone à direita
             // saiu): a foto não chega até ela. Esticada até lá, o fundo de tela entortava (14/12); a sobra fica
             // com a última coluna da foto, e o resto continua no lugar.
