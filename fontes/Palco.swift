@@ -73,7 +73,7 @@ final class Palco {
                 l.contentsScale = p.backingScaleFactor
                 l.contentsGravity = .resize
                 camada.addSublayer(l)
-                deslizar(l, de: de, entrando: entrando)
+                deslizar(l, de: de, entrando: entrando, icones: ordem.count)
             }
             p.contentView = raiz
             p.orderFrontRegardless()
@@ -110,28 +110,17 @@ final class Palco {
         }
     }
 
-    // A pílula vai de `de` até onde o `frame` dela está. Ao abrir, o macOS a empurra com uma mola que passa uns 11%
-    // do caminho e volta (medido gravando a barra sem o Palco: sai uns 0,1 s depois de a barra abrir, passa no pico
-    // com 0,3 s e para com 0,6 s). Ao fechar, ela vai direto, sem passar do lugar.
-    private func deslizar(_ l: CALayer, de: NSRect, entrando: Bool) {
-        let a: CAAnimation
-        if entrando {
-            let mola = CASpringAnimation(keyPath: "position")
-            mola.damping = 15
-            mola.stiffness = 175
-            mola.fromValue = NSValue(point: CGPoint(x: de.midX, y: de.midY))
-            mola.toValue = NSValue(point: l.position)
-            mola.duration = mola.settlingDuration
-            a = mola
-        } else {
-            let b = CABasicAnimation(keyPath: "position")
-            b.fromValue = NSValue(point: CGPoint(x: de.midX, y: de.midY))
-            b.toValue = NSValue(point: l.position)
-            b.duration = 0.45
-            b.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            a = b
-        }
-        a.beginTime = l.convertTime(CACurrentMediaTime(), from: nil) + 0.1
+    // A pílula vai de `de` até onde o `frame` dela está, no mesmo tempo dos ícones: começa com eles e chega quando o
+    // último acaba de aparecer (ou de sumir), sem passar do lugar. Com a mola do macOS (passava uns 23 pt e voltava,
+    // e saía 0,1 s depois) e, ao fechar, 0,45 s de caminho com os ícones já sumidos, ela parecia andar sozinha (15/12).
+    private func deslizar(_ l: CALayer, de: NSRect, entrando: Bool, icones n: Int) {
+        let a = CABasicAnimation(keyPath: "position")
+        a.fromValue = NSValue(point: CGPoint(x: de.midX, y: de.midY))
+        a.toValue = NSValue(point: l.position)
+        a.duration = 0.03 * Double(max(0, n - 1)) + (entrando ? 0.24 : 0.2)
+        // Ao abrir, empurrada pelos ícones que entram: sai rápido e assenta. Ao fechar, acompanha os que somem.
+        a.timingFunction = entrando ? CAMediaTimingFunction(controlPoints: 0.2, 0.8, 0.3, 1) : CAMediaTimingFunction(name: .easeInEaseOut)
+        a.beginTime = l.convertTime(CACurrentMediaTime(), from: nil)
         a.fillMode = .backwards
         l.add(a, forKey: "andar")
     }
