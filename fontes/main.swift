@@ -137,11 +137,27 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.vigiar()
         }
         vigiaDoAgente?.conferir()
+        ouvirTeste()
         // Versão nova no GitHub: meio minuto depois de abrir e uma vez por dia.
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.procurarVersao() }
         consulta = Timer.scheduledTimer(withTimeInterval: 24 * 3600, repeats: true) { [weak self] _ in self?.procurarVersao() }
         // O macOS leva um instante para colocar os itens na barra. Antes de esconder, a foto deles.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.fechar() }
+    }
+
+    // Só para teste, e só com CORTINA_LOG: abrir e fechar sem o mouse, pelo mesmo caminho do clique. A barra é a de
+    // uso diário, e clique de teste nela atrapalha quem está usando. `testes/alterna.sh abrir|fechar`.
+    private func ouvirTeste() {
+        guard ProcessInfo.processInfo.environment["CORTINA_LOG"] != nil else { return }
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("local.cortina.teste"), object: nil, queue: .main) { [weak self] n in
+            guard let self else { return }
+            registrar("teste: \(n.object as? String ?? "?") (fase \(self.fase))")
+            switch n.object as? String {
+            case "abrir": if self.fase == .fechada { self.abrir() }
+            case "fechar": if self.fase == .aberta { self.barra.liberar(); self.fechar() }
+            default: break
+            }
+        }
     }
 
     private func vigiar() {
