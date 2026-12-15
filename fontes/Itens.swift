@@ -32,6 +32,16 @@ struct ItemBarra {
     }
 }
 
+// Uma pílula recortada da foto da barra fechada, para andar sozinha na animação (ver `Palco`).
+struct Pilula {
+    // Já em cápsula, sem o fundo da barra em volta.
+    let imagem: CGImage
+    // Da borda esquerda da setinha à da pílula (negativo: fica à esquerda dela), e do topo da barra ao topo da pílula.
+    let daSeta: CGFloat
+    let abaixoDoTopo: CGFloat
+    let tamanho: CGSize
+}
+
 enum Itens {
     static var podeLer: Bool { AXIsProcessTrusted() }
     static var podeFotografar: Bool { CGPreflightScreenCaptureAccess() }
@@ -89,6 +99,79 @@ enum Itens {
             if pid != eu { return NSRunningApplication(processIdentifier: pid)?.localizedName ?? "pid \(pid)" }
         }
         return nil
+    }
+
+    // As Atividades ao Vivo (pílulas do player e do aviso de proteção do macOS 27): `AXMenuBarItem` com subpapel
+    // `AXLiveActivity`, filhas das janelas do MenuBarAgent. Não têm chave de ordem: o macOS as põe à esquerda de
+    // todos os ícones. Em pontos com a origem no canto de cima da tela principal, da esquerda para a direita.
+    static func pilulas() -> [CGRect] {
+        guard podeLer, let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first else { return [] }
+        let el = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(el, 0.2)
+        var achadas: [CGRect] = []
+        func descer(_ e: AXUIElement, _ nivel: Int) {
+            if (valor(e, kAXSubroleAttribute) as? String) == "AXLiveActivity" {
+                if let q = quadro(e), q.width > 0 { achadas.append(q) }
+                return
+            }
+            guard nivel < 4, let filhos = valor(e, kAXChildrenAttribute) as? [AXUIElement] else { return }
+            for f in filhos { descer(f, nivel + 1) }
+        }
+        for j in (valor(el, kAXWindowsAttribute) as? [AXUIElement]) ?? [] { descer(j, 0) }
+        return achadas.sorted { $0.minX < $1.minX }
+    }
+
+    static func pilulasSemTravar() async -> [CGRect] {
+        await withCheckedContinuation { c in
+            DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: pilulas()) }
+        }
+    }
+
+    // Da foto da barra fechada: as pílulas recortadas, e a foto com o lugar delas coberto pelo fundo da barra ao lado
+    // (as duas bordas do trecho, misturadas de uma à outra). Sem foto nova: cada uma acende o aviso de gravação.
+    // `faixa`: onde a foto está, em pontos com a origem no topo; `seta`: o x da borda esquerda da setinha quando ela foi tirada.
+    // Nil se alguma pílula sai da foto: a barra fica como está.
+    static func tirarPilulas(de foto: CGImage, faixa: CGRect, pilulas: [CGRect], seta: CGFloat) -> (limpa: CGImage, pilulas: [Pilula])? {
+        let e = CGFloat(foto.width) / faixa.width
+        let espaco = foto.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
+        guard !pilulas.isEmpty, let ctx = CGContext(data: nil, width: foto.width, height: foto.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                                    space: espaco, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let dados = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        ctx.draw(foto, in: CGRect(x: 0, y: 0, width: foto.width, height: foto.height))
+        var recortadas: [Pilula] = []
+        for r in pilulas {
+            let q = CGRect(x: (r.minX - faixa.minX) * e, y: (r.minY - faixa.minY) * e, width: r.width * e, height: r.height * e).integral
+            guard q.minX >= 0, q.minY >= 0, q.maxX <= CGFloat(foto.width), q.maxY <= CGFloat(foto.height), let c = foto.cropping(to: q),
+                  let cx = CGContext(data: nil, width: c.width, height: c.height, bitsPerComponent: 8, bytesPerRow: 0, space: espaco,
+                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+            let caixa = CGRect(x: 0, y: 0, width: c.width, height: c.height)
+            cx.addPath(CGPath(roundedRect: caixa, cornerWidth: caixa.height / 2, cornerHeight: caixa.height / 2, transform: nil))
+            cx.clip()
+            cx.draw(c, in: caixa)
+            guard let img = cx.makeImage() else { return nil }
+            recortadas.append(Pilula(imagem: img, daSeta: r.minX - seta, abaixoDoTopo: r.minY - faixa.minY, tamanho: r.size))
+        }
+        // Pílulas juntas (a 40 pt uma da outra ou menos) são um trecho só.
+        var grupos: [[CGRect]] = []
+        for r in pilulas {
+            if let u = grupos.last?.last, r.minX - u.maxX < 40 { grupos[grupos.count - 1].append(r) } else { grupos.append([r]) }
+        }
+        let linha = ctx.bytesPerRow
+        for g in grupos {
+            // 5 pt de folga: a pílula tem borda e um pouco de brilho além do quadro.
+            let de = Int(((g[0].minX - 5 - faixa.minX) * e).rounded(.down)) - 1
+            let ate = Int(((g[g.count - 1].maxX + 5 - faixa.minX) * e).rounded(.up)) + 1
+            guard de >= 0, ate < foto.width else { return nil }
+            for y in 0..<foto.height {
+                let a = y * linha + de * 4, b = y * linha + ate * 4
+                for x in (de + 1)..<ate {
+                    let t = Double(x - de) / Double(ate - de)
+                    for k in 0..<4 { dados[y * linha + x * 4 + k] = UInt8((Double(dados[a + k]) * (1 - t) + Double(dados[b + k]) * t).rounded()) }
+                }
+            }
+        }
+        guard let limpa = ctx.makeImage() else { return nil }
+        return (limpa, recortadas)
     }
 
     private static func itemDaBarra(_ el: AXUIElement) -> AXUIElement? {
