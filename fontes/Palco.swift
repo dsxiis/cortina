@@ -16,6 +16,9 @@ final class Palco {
         var icones: [(Int, NSImage, NSRect)] = []
         // O x da setinha nesta tela, em coordenadas do Cocoa.
         var setaX: CGFloat = 0
+        // As pílulas (Atividades ao Vivo) que andam junto: a foto delas, de onde estão e para onde vão, dentro do trecho.
+        // O macOS as empurra para o lado quando os ícones entram ou saem; o `fundo` já vem sem elas.
+        var pilulas: [(CGImage, NSRect, NSRect)] = []
     }
 
     private var paineis: [NSPanel] = []
@@ -63,6 +66,15 @@ final class Palco {
                 camadas[id] = l
                 animar(l, entrando: entrando, atraso: 0.03 * Double(i))
             }
+            for (img, de, para) in cena.pilulas {
+                let l = CALayer()
+                l.frame = para
+                l.contents = img
+                l.contentsScale = p.backingScaleFactor
+                l.contentsGravity = .resize
+                camada.addSublayer(l)
+                deslizar(l, de: de, entrando: entrando)
+            }
             p.contentView = raiz
             p.orderFrontRegardless()
             paineis.append(p)
@@ -96,6 +108,32 @@ final class Palco {
             a.fillMode = .backwards
             l.add(a, forKey: nil)
         }
+    }
+
+    // A pílula vai de `de` até onde o `frame` dela está. Ao abrir, o macOS a empurra com uma mola que passa uns 11%
+    // do caminho e volta (medido gravando a barra sem o Palco: sai uns 0,1 s depois de a barra abrir, passa no pico
+    // com 0,3 s e para com 0,6 s). Ao fechar, ela vai direto, sem passar do lugar.
+    private func deslizar(_ l: CALayer, de: NSRect, entrando: Bool) {
+        let a: CAAnimation
+        if entrando {
+            let mola = CASpringAnimation(keyPath: "position")
+            mola.damping = 15
+            mola.stiffness = 175
+            mola.fromValue = NSValue(point: CGPoint(x: de.midX, y: de.midY))
+            mola.toValue = NSValue(point: l.position)
+            mola.duration = mola.settlingDuration
+            a = mola
+        } else {
+            let b = CABasicAnimation(keyPath: "position")
+            b.fromValue = NSValue(point: CGPoint(x: de.midX, y: de.midY))
+            b.toValue = NSValue(point: l.position)
+            b.duration = 0.45
+            b.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            a = b
+        }
+        a.beginTime = l.convertTime(CACurrentMediaTime(), from: nil) + 0.1
+        a.fillMode = .backwards
+        l.add(a, forKey: "andar")
     }
 
     // Os ícones da barra mudaram enquanto ela estava fechada (app aberto ou fechado). Por baixo, os de verdade
