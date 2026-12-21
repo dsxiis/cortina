@@ -109,15 +109,13 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         barra = Barra()
         barra.aoMudar = { [weak self] in self?.mudou() }
         barra.cobrir = { [weak self] ligar in self?.cobrirVao(ligar) }
-        let botao = barra.seta.button!
-        botao.target = self
-        botao.action = #selector(clicou)
-        botao.sendAction(on: [.leftMouseUp, .rightMouseUp])
-        desenhar()
+        ligarSetinha()
         NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in self?.mouseAndou() }
         // O clique pode ter trocado a tela ativa, e o vão muda com ela.
         NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp) { [weak self] e in
             self?.talvezEngolido(e)
+            // Arrastar um ícone com ⌘ refaz a ordem só de quem está à mostra: a setinha se assenta no próximo fechar.
+            if e.modifierFlags.contains(.command), self?.telaDaBarra() != nil { self?.barra.precisaAssentar = true }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.tampar() }
         }
         if !Itens.podeLer { Itens.pedirLeitura() }
@@ -154,6 +152,14 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.fechar() }
     }
 
+    private func ligarSetinha() {
+        let botao = barra.seta.button!
+        botao.target = self
+        botao.action = #selector(clicou)
+        botao.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        desenhar()
+    }
+
     // Só para teste, e só com CORTINA_LOG: abrir e fechar sem o mouse, pelo mesmo caminho do clique. A barra é a de
     // uso diário, e clique de teste nela atrapalha quem está usando. `testes/alterna.sh abrir|fechar`.
     private func ouvirTeste() {
@@ -171,6 +177,9 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.mouseDeTeste = NSPoint(x: x, y: t.frame.maxY - 5)
                 self.tampar()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.mouseDeTeste = nil; self.tampar() }
+            // menus:X finge que os menus do app da frente acabam em X; menus:0 volta ao de verdade.
+            case let o? where o.hasPrefix("menus:"):
+                self.menusDeTeste = Double(o.dropFirst(6)).flatMap { $0 > 0 ? CGFloat($0) : nil }
             default: break
             }
         }
@@ -361,11 +370,18 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // Onde acabam os menus do app da frente em cada tela. Os ícones escondidos esperam ali e vêm deslizando
     // dali até a setinha; entre os dois, a barra é só fundo. Os menus se repetem a partir da borda esquerda.
     private func muros() -> [String: CGFloat] {
-        let fim = Itens.fimDosMenus()
+        // Um app ocupado não responde a tempo: vale o que ele disse da última vez.
+        let app = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        let lido = menusDeTeste ?? Itens.fimDosMenus()
+        if let lido { fimDosMenusDe[app] = lido }
+        let fim = lido ?? fimDosMenusDe[app]
         let tela = fim.flatMap { x in NSScreen.screens.first { $0.frame.minX <= x && x < $0.frame.maxX } }
         let recuo = fim.map { $0 - (tela?.frame.minX ?? 0) } ?? 0
         return Dictionary(uniqueKeysWithValues: NSScreen.screens.map { (chave($0), $0.frame.minX + recuo) })
     }
+
+    private var fimDosMenusDe: [pid_t: CGFloat] = [:]
+    private var menusDeTeste: CGFloat?
 
     private func papel(_ t: NSScreen) -> URL? { NSWorkspace.shared.desktopImageURL(for: t) }
 
@@ -374,9 +390,11 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // aviso de gravação empurra a barra uns 3,5 pt por alguns segundos depois de cada foto, e arrastar a
     // setinha com ⌘ a leva um ícone para lá ou para cá. O fundo é o mesmo: se a foto não chega até a
     // setinha, ela é esticada um pouco, o que no fundo desfocado da barra não aparece.
-    private func vaziaQueServe(_ t: NSScreen, banda: NSRect, muro: CGFloat) -> Vazia? {
+    // `menusCurtos`: serve também se os menus de agora acabam antes. Ao fechar não dá para tirar outra foto, e sem
+    // cobertura nenhuma a barra inteira pulava à vista (21/12); o trecho onde a foto tem menus fica descoberto.
+    private func vaziaQueServe(_ t: NSScreen, banda: NSRect, muro: CGFloat, menusCurtos: Bool = false) -> Vazia? {
         guard let v = vazias[chave(t)], v.banda.minX == banda.minX, v.banda.minY == banda.minY, v.banda.height == banda.height,
-              v.banda.maxX >= banda.maxX - 60, v.muro <= muro + 0.5, v.papel == papel(t),
+              v.banda.maxX >= banda.maxX - 60, menusCurtos || v.muro <= muro + 0.5, v.papel == papel(t),
               Date().timeIntervalSince(v.quando) < 3600 else { return nil }
         return v
     }
@@ -390,8 +408,10 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let ativa = barra.seta.button?.window?.screen.map(chave)
         var cenas: [Palco.Cena] = []
         for (t, banda, setaX) in partes {
-            let muro = muros[chave(t)] ?? banda.minX
-            guard let v = vaziaQueServe(t, banda: banda, muro: muro) else { if parcial { continue }; return nil }
+            let curtos: Bool
+            if case .fechando = modo { curtos = true } else { curtos = parcial }
+            guard let v = vaziaQueServe(t, banda: banda, muro: muros[chave(t)] ?? banda.minX, menusCurtos: curtos) else { if parcial { continue }; return nil }
+            let muro = max(muros[chave(t)] ?? banda.minX, v.muro)
             let inicio = max(banda.minX, muro - 4)
             let q = NSRect(x: inicio, y: banda.minY, width: setaX - inicio, height: banda.height)
             // As pílulas andam sozinhas, e o fundo vem sem elas.
@@ -424,8 +444,21 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // são as da foto: outra quantidade, outra largura, ou fora do lugar de fechada.
     private enum Pilulas { case nao, abrindo(agora: [CGRect]), fechando(agora: [CGRect]) }
 
-    // O espaço que o macOS deixa entre a pílula e o ícone mais à esquerda.
-    private static let folgaDaPilula: CGFloat = 20
+    // O espaço que o macOS deixa entre a pílula e o ícone mais à esquerda. Muda com o ícone (15 pt no ChatGPT Dot,
+    // 22 em outros), então vale o medido da última vez com aquele ícone na ponta.
+    private func folgaDaPilula(_ i: ItemBarra) -> CGFloat {
+        (prefs.dictionary(forKey: "folgasDaPilula")?[i.nome] as? Double).map { CGFloat($0) } ?? 20
+    }
+
+    private func medirFolgaDaPilula(_ lista: [ItemBarra], _ pilulas: [CGRect]) {
+        guard let i = lista.first, let p = pilulas.last(where: { $0.maxX <= i.quadro.minX }) else { return }
+        let f = Double(i.quadro.minX - p.maxX)
+        guard f < 40, abs(f - Double(folgaDaPilula(i))) >= 0.5 else { return }
+        var d = prefs.dictionary(forKey: "folgasDaPilula") ?? [:]
+        d[i.nome] = f
+        prefs.set(d, forKey: "folgasDaPilula")
+        registrar("folga da pílula com \(i.nome): \(f)")
+    }
 
     private func andamentoDasPilulas(_ modo: Pilulas, _ v: Vazia, tela t: NSScreen, setaX: CGFloat, quadro q: NSRect, lista: [ItemBarra]) -> [(CGImage, NSRect, NSRect)]? {
         guard !v.pilulas.isEmpty, v.limpa != nil else { return nil }
@@ -444,9 +477,9 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         switch modo {
         case .abrindo:
-            guard zip(aqui, fechadas).allSatisfy({ abs($0.minX - $1) < 3 }), let esquerda = lista.map(\.daSeta).min(),
+            guard zip(aqui, fechadas).allSatisfy({ abs($0.minX - $1) < 3 }), let ponta = lista.min(by: { $0.daSeta < $1.daSeta }),
                   let ultima = v.pilulas.last else { return nil }
-            let dx = (setaX + esquerda - Self.folgaDaPilula) - (fechadas[fechadas.count - 1] + ultima.tamanho.width)
+            let dx = (setaX + ponta.daSeta - folgaDaPilula(ponta)) - (fechadas[fechadas.count - 1] + ultima.tamanho.width)
             guard dx < 0, primeira + dx >= q.minX else { return nil }
             registrar("pílulas abrindo: \(fechadas.map { Int($0) }) andam \(Int(dx)) pt")
             return zip(v.pilulas, fechadas).map { p, x in (p.imagem, quadro(x, p), quadro(x + dx, p)) }
@@ -551,7 +584,19 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             palco.mostrar(cenas, entrando: true)
             barra.mostrar()
+            // Antes disso, a acessibilidade diz onde as pílulas estão no balanço do macOS (vão ~20 pt além e voltam em
+            // 0,6 s), não onde vão parar.
+            // Diferença grande é ícone que entrou ou saiu: aí elas andam junto com os outros, em `conferirAoAbrir`.
+            depois(0.7, rodada: r) { [weak self] in self?.acertarPilulas(r, ate: 12) }
             depois(Self.tempoAbrindo, rodada: r) { [weak self] in self?.conferirAoAbrir(r, lista: lista) }
+        }
+    }
+
+    private func acertarPilulas(_ r: Int, ate limite: CGFloat = .infinity) {
+        Task { @MainActor in
+            let p = await Itens.pilulasSemTravar()
+            guard rodada == r, fase == .abrindo, let t = NSScreen.screens.first(where: ehDasPilulas) else { return }
+            palco.acertarPilulas(p.filter { $0.midX >= t.frame.minX && $0.midX < t.frame.maxX }.map(\.minX), ate: limite)
         }
     }
 
@@ -585,6 +630,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let novos = agora.indices.filter { !usados.contains($0) }.map { (x: agora[$0].quadro.minX - seta.minX, largura: agora[$0].quadro.width) }
                 guard desvio.count < lista.count || !novos.isEmpty || desvio.values.contains(where: { abs($0) >= 0.5 }) else { return pronto() }
                 registrar("ícones mudaram ao abrir: \(novos.count) novos, \(lista.count - desvio.count) saíram, \(desvio.values.filter { abs($0) >= 0.5 }.count) andaram")
+                self.acertarPilulas(r)
                 self.palco.rearrumar(desvio: desvio, novos: novos)
                 self.depois(Palco.tempoRearrumando, rodada: r, pronto)
             }
@@ -626,6 +672,23 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return barra.esconder { [weak self] ok in self?.fechou(ok, r) }
         }
         let seta = paraCima(j.frame), telaCG = paraCima(tela.frame), telaAgora = chave(tela)
+        if barra.precisaAssentar {
+            return DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let direita = Itens.larguraDaDireita(seta: seta, tela: telaCG)
+                DispatchQueue.main.async {
+                    guard let self, self.rodada == r, self.fase == .fechando else { return }
+                    self.barra.assentar(direita: direita, trocou: { self.ligarSetinha() }) {
+                        guard self.rodada == r, self.fase == .fechando else { return }
+                        self.barra.precisaAssentar = false
+                        // Os ícones ainda balançam pela troca: fotografados agora, sairiam fora do lugar.
+                        self.depois(0.9, rodada: r) {
+                            self.fase = .aberta
+                            self.fechar()
+                        }
+                    }
+                }
+            }
+        }
         let bandaDaSeta = CGRect(x: telaCG.minX, y: telaCG.minY, width: telaCG.width, height: alturaDaBarra(tela))
         // A barra de cada tela, e quanto a setinha dela está deslocada da desta.
         let telas = NSScreen.screens.map { t -> (String, CGRect, CGFloat) in
@@ -635,7 +698,8 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // A barra fechada de cada tela, se ainda é a de agora: o fundo atrás de cada ícone, para recortá-lo.
         let atras = Dictionary(uniqueKeysWithValues: NSScreen.screens.compactMap { t -> (String, (foto: CGImage, faixa: CGRect, muro: CGFloat))? in
             guard let v = vazias[chave(t)], v.papel == papel(t), Date().timeIntervalSince(v.quando) < 3600 else { return nil }
-            return (chave(t), (v.foto, paraCima(v.banda), v.muro))
+            // Sem as pílulas: um ícone que para onde havia uma saía com buracos pretos (21/12).
+            return (chave(t), (v.limpa ?? v.foto, paraCima(v.banda), v.muro))
         })
         let antigos = itens
         // Lidos na mesma tela, os quadros batem até o meio ponto; em outra, a pílula do Espelhamento muda 2 pt
@@ -650,6 +714,7 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let pilulas = Itens.pilulas()
             Task { @MainActor [weak self] in
                 guard let self, self.rodada == r, self.fase == .fechando else { return }
+                self.medirFolgaDaPilula(lista, pilulas)
                 let mesmos = lista.count == antigos.count && zip(lista, antigos).allSatisfy { n, v in
                     n.mesmo(v) && abs(n.quadro.width - v.quadro.width) < folga && abs(n.daSeta - v.daSeta) < folga
                         && telas.allSatisfy { v.fotos[$0.0] != nil && (v.fotos[$0.0]!.limpa || atras[$0.0] == nil) }
@@ -689,6 +754,8 @@ final class Cortina: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let lista = comFoto
         if anima, !lista.isEmpty, let partes = trechos(), let cenas = cenas(partes, muros: muros(), lista: lista, pilulas: .fechando(agora: pilulas)) {
             palco.mostrar(cenas, entrando: false)
+        } else {
+            registrar("fecha sem cobertura")
         }
         barra.esconder { [weak self] ok in
             guard let self, self.rodada == r else { return }
