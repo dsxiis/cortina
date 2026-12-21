@@ -27,7 +27,7 @@ final class Barra {
         didSet { if coberto != oldValue { cobrir?(coberto) } }
     }
 
-    let seta: NSStatusItem
+    private(set) var seta: NSStatusItem
     private var espacadores: [NSStatusItem] = []
     // A caminho de sair da barra: encolhidos depois de abrir ou, num conserto, os largos que seguem escondendo
     // até o novo achar o lugar. Quem abre, refaz ou desiste no meio tira estes também.
@@ -43,9 +43,9 @@ final class Barra {
     private var semSetinha = 0
 
     init() {
-        Barra.definirPosicao(Barra.posicaoInicial, nome: "setinha", sobrescrever: false)
+        Barra.definirPosicao(Barra.posicaoInicial, nome: Barra.nomeDaSetinha, sobrescrever: false)
         seta = NSStatusBar.system.statusItem(withLength: 26)
-        seta.autosaveName = "setinha"
+        seta.autosaveName = Barra.nomeDaSetinha
         // Até a 1.3, cada espaçador guardava a própria semente: a do primeiro vira a de todos.
         if UserDefaults.standard.object(forKey: "semente") == nil,
            let antiga = UserDefaults.standard.object(forKey: Barra.chave(Barra.nomeEspacador(0))) as? Double {
@@ -206,6 +206,73 @@ final class Barra {
         let fila = esperando
         esperando = []
         fila.forEach { $0(fechou) }
+    }
+
+    // MARK: Assentar a setinha
+
+    // A chave de ordem é a distância até a borda direita (a soma das larguras dos ícones que vêm depois), e o macOS
+    // só a refaz para quem está na barra quando alguém arrasta um ícone com ⌘. Quem está fora nessa hora, como a lua
+    // do Foco desligado, fica com a chave velha: em 19/12 a setinha foi para 161,5 com a lua em 162, e a lua passou a
+    // nascer escondida. A folga entre a setinha e o primeiro escondido é a largura dela (161,5 a 185,5): recriada
+    // no alto dessa folga, a setinha não sai do lugar e volta a ficar acima de quem estava fora. Um ícone que a
+    // pessoa escondeu de propósito estava na barra ao ser arrastado, então segue acima dela.
+    var precisaAssentar: Bool {
+        get { UserDefaults.standard.object(forKey: "assentar") as? Bool ?? true }
+        set { UserDefaults.standard.set(newValue, forKey: "assentar") }
+    }
+
+    // `direita`: a soma das larguras dos ícones à direita da setinha. Só com a barra aberta e parada.
+    // `trocou` roda com a setinha nova no lugar, antes de a velha sair.
+    func assentar(direita: CGFloat, trocou: @escaping () -> Void, _ fim: @escaping () -> Void) {
+        guard !escondido, !ocupada, Barra.trecho(seta) != nil else { return fim() }
+        ocupada = true
+        rodada += 1
+        tirarSaindo()
+        precisaAssentar = false
+        let largura = Double(seta.length)
+        tentarAssentar(Double(direita) + largura * 0.85, largura: largura, restam: 8) { [weak self] s in
+            guard let self else { return }
+            if let s {
+                trocou()
+                // Os espaçadores cabem no que sobrou da folga; se não, a procura acha.
+                Barra.semente = s + largura * 0.07
+                Barra.piso = nil
+            }
+            registrar("assentou: \(s.map { "\($0)" } ?? "sem lugar") | \(self.retrato)")
+            self.ocupada = false
+            fim()
+        }
+    }
+
+    // Uma setinha nova ao lado da velha: tem que cair encostada à esquerda dela, sem nenhum ícone no meio.
+    private func tentarAssentar(_ s: Double, largura: Double, abaixo: Double? = nil, acima: Double? = nil, restam: Int, _ fim: @escaping (Double?) -> Void) {
+        let n = UserDefaults.standard.integer(forKey: "geracaoDaSetinha") + 1
+        UserDefaults.standard.set(n, forKey: "geracaoDaSetinha")
+        let nome = "setinha-\(n)"
+        Barra.definirPosicao(s, nome: nome, sobrescrever: true)
+        let nova = NSStatusBar.system.statusItem(withLength: seta.length)
+        nova.autosaveName = nome
+        nova.button?.image = Estilo.vazia
+        esperarLugar([nova]) { [weak self] in
+            guard let self else { return }
+            let velha = Barra.trecho(self.seta), q = Barra.trecho(nova)
+            let encaixe: Encaixe = q.flatMap { q in velha.map { v in q.direita < v.esquerda - 4 ? .aDireita : q.direita - v.esquerda > 4 ? .longe : .colado } } ?? .longe
+            registrar("assenta com \(s): \(encaixe.rawValue)")
+            if encaixe == .colado {
+                let velha = self.seta
+                self.seta = nova
+                UserDefaults.standard.set(nome, forKey: "nomeDaSetinha")
+                fim(s)
+                return NSStatusBar.system.removeStatusItem(velha)
+            }
+            NSStatusBar.system.removeStatusItem(nova)
+            UserDefaults.standard.removeObject(forKey: Barra.chave(nome))
+            guard restam > 0, velha != nil else { return fim(nil) }
+            let direita = encaixe == .aDireita
+            let baixo = direita ? s : abaixo, alto = direita ? acima : s
+            let proxima = direita ? alto.map { (s + $0) / 2 } ?? s + largura : baixo.map { ($0 + s) / 2 } ?? s - largura * 0.4
+            self.tentarAssentar(proxima, largura: largura, abaixo: baixo, acima: alto, restam: restam - 1, fim)
+        }
     }
 
     // MARK: Espaçadores colados na setinha
@@ -379,6 +446,8 @@ final class Barra {
 
     // MARK: Preferências
 
+    private static var nomeDaSetinha: String { UserDefaults.standard.string(forKey: "nomeDaSetinha") ?? "setinha" }
+
     // A última semente que deixou um espaçador colado, guardada entre aberturas do app.
     private static var semente: Double {
         get { UserDefaults.standard.object(forKey: "semente") as? Double ?? posicaoInicial + 0.5 }
@@ -415,7 +484,7 @@ final class Barra {
     // Sementes de nomes que não se usam mais (de buscas antigas, ou da setinha da versão 1.0).
     private static func limparPreferencias() {
         let d = UserDefaults.standard
-        let atuais = Set((0..<8).map { chave(nomeEspacador($0)) } + [chave("setinha")])
+        let atuais = Set((0..<8).map { chave(nomeEspacador($0)) } + [chave(nomeDaSetinha)])
         for k in d.dictionaryRepresentation().keys where k.hasPrefix("NSStatusItem Preferred Position") && !atuais.contains(k) {
             d.removeObject(forKey: k)
         }

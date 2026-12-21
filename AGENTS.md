@@ -31,6 +31,8 @@ App de barra de menu para o macOS 27 que esconde ícones (substitui o Hidden Bar
 
 - Nunca esconder ligando o "modo prova" do macOS: trava o relógio, as notificações e os indicadores. É o que o Hidden Bar faz no macOS 27.
 - A ordem da barra é guardada pelo macOS numa chave por ícone. A posição pedida pelo app só vale na primeira vez que o macOS vê o nome do item; para mudar um item de lugar, só com nome novo.
+- A chave é a distância até a borda direita. Arrastar um ícone com ⌘ refaz a de quem está na barra; quem está fora (a lua do Foco desligado) fica com a velha e pode nascer do lado escondido. Por isso `Barra.assentar` recria a setinha no alto da folga depois de cada arrasto.
+- Logo depois de abrir, a acessibilidade diz onde os ícones e as pílulas estão no balanço do macOS (0,6 s), não onde vão parar.
 - O quadro de um espaçador largo não é confiável. Só o espaçador estreito serve para medir.
 - Cada foto de tela acende o aviso de gravação, que empurra os ícones uns 3,5 pt. Nunca fotografar a tela a cada abrir ou fechar.
 - O macOS 27 às vezes deixa a setinha com o fundo de "apertada" e engole o clique seguinte. O app não apaga esse fundo; o clique ainda chega pelo monitor global (`talvezEngolido`).

@@ -108,17 +108,38 @@ enum Itens {
         guard podeLer, let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.MenuBarAgent").first else { return [] }
         let el = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(el, 0.2)
-        var achadas: [CGRect] = []
+        // Pelo nome: depois de tirar um monitor, o MenuBarAgent segue listando a janela dele, com as mesmas pílulas, e
+        // cada uma andava dobrada (21/12). A última janela é a que está em uso.
+        var achadas: [String: CGRect] = [:]
+        var tela = 0
         func descer(_ e: AXUIElement, _ nivel: Int) {
             if (valor(e, kAXSubroleAttribute) as? String) == "AXLiveActivity" {
-                if let q = quadro(e), q.width > 0 { achadas.append(q) }
+                if let q = quadro(e), q.width > 0 { achadas["\(valor(e, kAXIdentifierAttribute) as? String ?? "") \(tela)"] = q }
                 return
             }
             guard nivel < 4, let filhos = valor(e, kAXChildrenAttribute) as? [AXUIElement] else { return }
             for f in filhos { descer(f, nivel + 1) }
         }
-        for j in (valor(el, kAXWindowsAttribute) as? [AXUIElement]) ?? [] { descer(j, 0) }
-        return achadas.sorted { $0.minX < $1.minX }
+        for j in (valor(el, kAXWindowsAttribute) as? [AXUIElement]) ?? [] {
+            tela = Int(quadro(j)?.minX ?? 0)
+            descer(j, 0)
+        }
+        return achadas.values.sorted { $0.minX < $1.minX }
+    }
+
+    // A soma das larguras dos ícones à direita da setinha, até o relógio.
+    static func larguraDaDireita(seta: CGRect, tela: CGRect) -> CGFloat {
+        let sistema = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(sistema, 0.1)
+        var x = seta.maxX + 3, soma: CGFloat = 0
+        while x < tela.maxX {
+            var v: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(sistema, Float(x), Float(seta.midY), &v) == .success, let el = v.flatMap(itemDaBarra),
+                  let q = quadro(el), q.maxX > x else { x += 6; continue }
+            soma += q.width
+            x = q.maxX + 1
+        }
+        return soma
     }
 
     static func pilulasSemTravar() async -> [CGRect] {

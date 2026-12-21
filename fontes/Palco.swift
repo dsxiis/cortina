@@ -24,6 +24,8 @@ final class Palco {
     private var paineis: [NSPanel] = []
     // Por painel: a setinha e a camada de cada ícone, para `rearrumar`.
     private var montados: [(cena: Cena, raiz: CALayer, camadas: [Int: CALayer])] = []
+    // As camadas das pílulas, com a borda esquerda do trecho em que estão, para `acertarPilulas`.
+    private var pilulas: [(camada: CALayer, trecho: CGFloat)] = []
     var ativo: Bool { !paineis.isEmpty }
 
     // `entrando`: os ícones crescem e aparecem, do mais perto da setinha para longe.
@@ -74,6 +76,7 @@ final class Palco {
                 l.contentsGravity = .resize
                 camada.addSublayer(l)
                 deslizar(l, de: de, entrando: entrando, icones: ordem.count)
+                pilulas.append((l, cena.quadro.minX))
             }
             p.contentView = raiz
             p.orderFrontRegardless()
@@ -123,6 +126,27 @@ final class Palco {
         a.beginTime = l.convertTime(CACurrentMediaTime(), from: nil)
         a.fillMode = .backwards
         l.add(a, forKey: "andar")
+    }
+
+    // O lugar para onde a pílula vai é uma previsão (muda com o ícone da ponta, ou se entrou um novo com a barra
+    // fechada). Com o de verdade em mãos, ela termina o caminho nele: errada por 5 pt, aparecia dobrada quando o
+    // Palco saía (21/12). `lugares`: a borda esquerda de cada uma, na tela.
+    func acertarPilulas(_ lugares: [CGFloat], ate limite: CGFloat) {
+        guard lugares.count == pilulas.count else { return }
+        for ((l, trecho), x) in zip(pilulas, lugares) {
+            let dx = x - trecho - l.frame.minX
+            guard abs(dx) >= 0.5, abs(dx) <= limite else { continue }
+            let a = CABasicAnimation(keyPath: "position")
+            a.fromValue = NSValue(point: l.presentation()?.position ?? l.position)
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            l.position.x += dx
+            CATransaction.commit()
+            a.toValue = NSValue(point: l.position)
+            a.duration = 0.25
+            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            l.add(a, forKey: "andar")
+        }
     }
 
     // Os ícones da barra mudaram enquanto ela estava fechada (app aberto ou fechado). Por baixo, os de verdade
@@ -192,6 +216,7 @@ final class Palco {
         let saindo = paineis
         paineis = []
         montados = []
+        pilulas = []
         guard !saindo.isEmpty else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + atraso) {
             guard devagar else { return saindo.forEach { $0.orderOut(nil) } }
